@@ -129,7 +129,12 @@ void caldera_desktop_draw(const caldera_surface *s, const caldera_desktop_conten
       static const icon_t order[] = { ICON_VAULT, ICON_FIELD, ICON_CUBE, ICON_IMAGE, ICON_PLAY, ICON_GEAR, ICON_CLIMATE };
       for (int i = 0; i < n; ++i, tx += tile + gp) {
           int ty = dy + 6 * sc;
-          caldera_gfx_fill(s, tx, ty, tile, tile, 0x17191Bu); caldera_gfx_rect(s, tx, ty, tile, tile, 1, i == 0 ? 0x6A3B24u : SEAM);
+          for (int r = 0; r < tile; ++r) {                                                    /* basalt tile: lit from above, dark at the bottom */
+              unsigned k = (unsigned)(r * 255 / (tile - 1)), top = 0x26, bot = 0x0F;
+              unsigned v = top - (top - bot) * k / 255; caldera_gfx_fill(s, tx, ty + r, tile, 1, v << 16 | (v + 1) << 8 | (v + 2));
+          }
+          if (i == 0) caldera_gfx_blend(s, tx, ty + tile * 2 / 3, tile, tile / 3, CAL_EMBER, 46);   /* the active tile glows from below */
+          caldera_gfx_rect(s, tx, ty, tile, tile, 1, i == 0 ? 0x6A3B24u : SEAM); caldera_gfx_hline(s, tx + 1, ty + 1, tile - 2, 0x4A4E52u);
           icon(s, order[i], tx + 3 * sc, ty + 3 * sc, tile - 6 * sc, i == 0 || i == 4 ? CAL_EMBER : i == 6 ? CAL_MINERAL : CAL_FUMAROLE);
           if (i == 0) caldera_gfx_fill(s, tx + 2, dy + dh - 3 * sc, tile - 4, 2 * sc, CAL_EMBER);
       } }

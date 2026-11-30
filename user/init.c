@@ -476,7 +476,7 @@ int main(int argc, char **argv) {
                 check(status == 1 && r1 == 13, "a 404 is a failure status but the body still arrives");
                 char *f5[] = { "fetch", "https://10.0.2.2/", 0 };
                 pid = sys_spawn_with("/BIN/FETCH.ELF", f5, CALDERA_CAP_NET); sys_wait(pid, &status);
-                check_eq(status, 2, "https is refused");
+                check_eq(status, 1, "https without a trust store is refused (nothing can be verified)");
                 char *f6[] = { "fetch", "http://10.0.2.2:18082/hello", 0 };
                 pid = sys_spawn("/BIN/FETCH.ELF", f6, 0); sys_wait(pid, &status);
                 check_eq(status, 3, "fetch without the network right");
@@ -522,6 +522,56 @@ int main(int argc, char **argv) {
                     check(status == 0 && n == 16 && !strcmp(out, "got: hello\nquit\n"), "tether -s relays typed lines to a remote shell channel and prints the output"); }
                   spawn_caps = 0;
                   if (!fails) printf("init: tether client ok\n");
+              } }
+            /* HTTPS through TLS 1.3, only when the harness provides a TLS server and trust store: see tools/test-https.sh */
+            { caldera_user_stat hst;
+              if (sys_stat("/ETC/HTTPS.ON", &hst) == 0) {
+                  spawn_caps = CALDERA_CAP_NET;
+                  char *h1[] = { "fetch", "-R", "10.0.2.2", "https://ec.test:18443/hello.txt", 0 };
+                  n = run_capture("/BIN/FETCH.ELF", h1, -1, out, sizeof out, &status);
+                  check(status == 0 && n == 48 && !strncmp(out, "Hello over TLS 1.3 from the Caldera test server\n", 48), "fetch https: a page from a TLS 1.3 server, certificate validated");
+                  char *h2[] = { "fetch", "-R", "10.0.2.2", "https://wrong.test:18443/hello.txt", 0 };
+                  n = run_capture("/BIN/FETCH.ELF", h2, -1, out, sizeof out, &status);
+                  check(status == 1 && n == 0, "fetch https: a certificate for another host name is refused and no data is delivered");
+                  char *h3[] = { "fetch", "-R", "10.0.2.2", "https://ec.test:18444/hello.txt", 0 };
+                  n = run_capture("/BIN/FETCH.ELF", h3, -1, out, sizeof out, &status);
+                  check(status == 1 && n == 0, "fetch https: a certificate from an untrusted authority is refused");
+                  char *h4[] = { "fetch", "-o", "BIG.TMP", "-R", "10.0.2.2", "https://ec.test:18443/big.bin", 0 };
+                  int64_t fp = sys_spawn("/BIN/FETCH.ELF", h4, CALDERA_CAP_NET); sys_wait(fp, &status);
+                  check_eq(status, 0, "fetch https: a 200 KB download");
+                  { int64_t bf = sys_open("BIG.TMP", CALDERA_O_RDONLY); int good = bf >= 0; int total = 0; static unsigned char chunk[4096];
+                    while (good) { int64_t r = sys_read((int)bf, chunk, sizeof chunk); if (r <= 0) break; for (int k = 0; k < r; ++k) if (chunk[k] != (unsigned char)((total + k) * 7 + ((total + k) >> 8))) good = 0; total += (int)r; }
+                    if (bf >= 0) sys_close((int)bf);
+                    check(good && total == 200000, "fetch https: the download is byte-exact");
+                    sys_unlink("BIG.TMP"); }
+                  { const char *tm = "2000000000"; int64_t f = sys_open("/ETC/TIME", CALDERA_O_WRONLY | CALDERA_O_CREAT | CALDERA_O_TRUNC); if (f >= 0) { write_all((int)f, tm, strlen(tm)); sys_close((int)f); }
+                    n = run_capture("/BIN/FETCH.ELF", h1, -1, out, sizeof out, &status);
+                    check(status == 0 && n == 48, "fetch https: with a clock (2033) the certificate dates are checked and valid");
+                    tm = "2300000000"; f = sys_open("/ETC/TIME", CALDERA_O_WRONLY | CALDERA_O_CREAT | CALDERA_O_TRUNC); if (f >= 0) { write_all((int)f, tm, strlen(tm)); sys_close((int)f); }
+                    n = run_capture("/BIN/FETCH.ELF", h1, -1, out, sizeof out, &status);
+                    check(status == 1 && n == 0, "fetch https: with a clock after the certificate expired (2042) the connection is refused");
+                    sys_unlink("/ETC/TIME"); }
+                  spawn_caps = 0;
+                  if (!fails) printf("init: https ok\n");
+              } }
+            /* signed updates over HTTPS from a flat release layout (GitHub release assets), and a real redirect on github.com: tools/test-update-https.sh */
+            { caldera_user_stat uh;
+              if (sys_stat("/ETC/UPDATEHTTPS.ON", &uh) == 0) {
+                  const char *cfg = "server=https://ec.test:18443\nlayout=flat\nresolve=10.0.2.2\nauto=off\n"; int64_t f = sys_open("/ETC/UPDATE.CFG", CALDERA_O_WRONLY | CALDERA_O_CREAT | CALDERA_O_TRUNC); if (f >= 0) { write_all((int)f, cfg, strlen(cfg)); sys_close((int)f); }
+                  char *ua[] = { "update", "apply", 0 }; int64_t up = sys_spawn("/BIN/UPDATE.ELF", ua, CALDERA_CAP_NET | CALDERA_CAP_SPAWN); sys_wait(up, &status);
+                  check_eq(status, 0, "update apply over https (signed manifest, flat release layout)");
+                  caldera_user_stat nf; check(sys_stat("/ETC/NEWFILE.TXT", &nf) == 0 && nf.size == 29, "the file from the https release was installed intact");
+                  up = sys_spawn("/BIN/UPDATE.ELF", ua, CALDERA_CAP_NET | CALDERA_CAP_SPAWN); sys_wait(up, &status);
+                  check_eq(status, 0, "a second update over https finds nothing to do");
+                  if (!fails) printf("init: update over https ok\n");
+              }
+              if (sys_stat("/ETC/GHREAL.ON", &uh) == 0) {
+                  char *g1[] = { "fetch", "-i", "-o", "GH.TMP", "https://github.com/noktirnal42/caldera-os/raw/main/LICENSE", 0 };
+                  int64_t gp = sys_spawn("/BIN/FETCH.ELF", g1, CALDERA_CAP_NET); sys_wait(gp, &status);
+                  caldera_user_stat gs;
+                  if (status == 0 && sys_stat("GH.TMP", &gs) == 0 && gs.size > 10000) printf("init: github redirect ok (%d bytes over two TLS hosts)\n", (int)gs.size);
+                  else printf("init: github redirect skipped or failed (status %d)\n", (int)status);
+                  sys_unlink("GH.TMP");
               } }
             /* name lookup through the same sockets */
             char *host_args[] = { "host", "example.com", 0 };

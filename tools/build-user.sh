@@ -19,10 +19,13 @@ for m in sha512 ed25519 x25519 hkdf chacha20poly1305; do "$CC" -target aarch64-n
 "$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic -Wall -Wextra -Werror -I kernel -c kernel/update_manifest.c -o "$OUT/update_manifest.o"
 "$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic -Wall -Wextra -Werror -I kernel -c kernel/update_trust.c -o "$OUT/update_trust.o"
 "$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic -Wall -Wextra -Werror -I kernel -c kernel/tether.c -o "$OUT/tethercore.o"
+for m in ecdsa bignum; do "$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic -Wall -Wextra -Werror -I kernel -c kernel/crypto/$m.c -o "$OUT/$m.o"; done
+for m in tls x509; do "$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic -Wall -Wextra -Werror -I kernel -c kernel/$m.c -o "$OUT/${m}core.o"; done
+EXTRA[fetch]="$OUT/tlscore.o $OUT/x509core.o $OUT/ecdsa.o $OUT/bignum.o $OUT/x25519.o $OUT/hkdf.o $OUT/chacha20poly1305.o $OUT/sha256.o $OUT/sha512.o"
 EXTRA[tether]="$TETHER_OBJS"
 EXTRA[tetherd]="$TETHER_OBJS"
 for prog in ping ipcecho echo evil isolate spin hello init cat ls wc mkdir rm cp grep head pwd tail sort uniq touch mv tee find tr cut seq basename dirname sed sleep uptime diff nc host fetch httpd update random tether tetherd sh; do
   "$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic \
-        -Wall -Wextra -Werror -I kernel -I user -I kernel -c "user/$prog.c" -o "$OUT/$prog.o"
+        -Wall -Wextra -Werror -Wframe-larger-than=5000 -I kernel -I user -c "user/$prog.c" -o "$OUT/$prog.o"
   ld.lld -m aarch64elf -nostdlib -z max-page-size=4096 -z common-page-size=4096 -T user/user.ld "$OUT/crt0.o" "$OUT/$prog.o" "$OUT/libc.o" ${=EXTRA[$prog]:-} -o "$OUT/$prog.elf"
 done

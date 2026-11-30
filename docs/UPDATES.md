@@ -1,13 +1,13 @@
 # Caldera Update: pull updates from GitHub, verify them, apply them, roll back
 
-**Status: working for user-space files over plain HTTP: signed manifests (Ed25519), key rotation and revocation, SHA-256 verification, staged apply with journal and rollback, manual and automatic modes. Not yet: pulling from GitHub directly (needs TLS), kernel/boot-loader updates.**
+**Status: working for user-space files over HTTP and HTTPS (TLS 1.3): signed manifests (Ed25519), key rotation and revocation, SHA-256 verification, staged apply with journal and rollback, manual and automatic modes. Not yet: a published GitHub release, kernel/boot-loader updates.**
 
 ## What is updated
 - **Packages** — the base system is a set of files under `/BIN`, `/ETC`, … described by a release manifest. User-space files can be replaced while the system runs.
 - **Kernel and boot loader** — live on the EFI System Partition. Updating them needs write access to the ESP and a fallback entry (A/B slots), so this comes after package updates.
 
 ## Source of updates
-GitHub Releases of the project repository (`releases/latest` plus a `manifest` asset), mirrored on the project's GitHub Pages site. **Reaching GitHub needs HTTPS, which needs TLS 1.3 + certificate validation — not built yet.** Until then:
+GitHub Releases of the project repository (`releases/latest` plus a `manifest` asset), mirrored on the project's GitHub Pages site. **Reaching GitHub needs HTTPS: TLS 1.3 with certificate validation now exists (`kernel/tls.c`, `kernel/x509.c`; `/ETC/TRUST.BIN` holds the trusted roots, `/ETC/TIME` the clock because Caldera has none yet) and `update` works over `server=https://...` with `layout=flat` for GitHub release assets (verified against a local TLS server and a real github.com redirect). No release has been published yet. Plain HTTP stays possible:
 - the client speaks plain HTTP to a configurable **update server** (a mirror, or a small relay run by the user: `tools/update-server.py`), and
 - *the transport does not need to be trusted*, because every manifest is **signed** (Ed25519, planned) and every file is checked against its SHA-256 in the signed manifest. A hostile network can delay updates but not change them. The vendor's public key is installed as `/ETC/UPDATE.KEY`; when it exists the client **requires** a valid signature and refuses unsigned or wrongly signed manifests before downloading anything (without the key file it warns that manifests are unauthenticated). Keys are made with `tools/make-update.py genkey`; the private seed stays outside the repository. Key rotation and revocation: see below.
 - Rollback protection: manifests carry a monotonically increasing `serial`; the client refuses an older one.

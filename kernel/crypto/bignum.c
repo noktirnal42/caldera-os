@@ -26,19 +26,16 @@ static uint32_t add_n(uint32_t *r, const uint32_t *a, const uint32_t *b, uint32_
 }
 
 void bn_mod_add(const bn_mont *c, uint32_t *r, const uint32_t *a, const uint32_t *b) {
-    uint32_t t[BN_MAX_LIMBS]; uint32_t carry = add_n(t, a, b, c->n);
-    uint32_t u[BN_MAX_LIMBS]; uint32_t borrow = sub_n(u, t, c->m, c->n);
-    const uint32_t *src = (carry || !borrow) ? u : t;
-    for (uint32_t i = 0; i < c->n; ++i) r[i] = src[i];
+    uint32_t carry = add_n(r, a, b, c->n);                      /* r may alias a or b: the sum is complete before it is compared */
+    if (carry || bn_cmp(r, c->m, c->n) >= 0) sub_n(r, r, c->m, c->n);
 }
 void bn_mod_sub(const bn_mont *c, uint32_t *r, const uint32_t *a, const uint32_t *b) {
-    uint32_t t[BN_MAX_LIMBS]; uint32_t borrow = sub_n(t, a, b, c->n);
-    if (borrow) add_n(t, t, c->m, c->n);
-    for (uint32_t i = 0; i < c->n; ++i) r[i] = t[i];
+    uint32_t borrow = sub_n(r, a, b, c->n);
+    if (borrow) add_n(r, r, c->m, c->n);
 }
 
 void bn_mont_mul(const bn_mont *c, uint32_t *r, const uint32_t *a, const uint32_t *b) {
-    uint32_t n = c->n; uint32_t t[BN_MAX_LIMBS + 2];
+    uint32_t n = c->n; uint32_t t[BN_MAX_LIMBS + 2];                  /* 528 bytes: the deepest frame in a signature check */
     for (uint32_t i = 0; i < n + 2; ++i) t[i] = 0;
     for (uint32_t i = 0; i < n; ++i) {
         uint64_t carry = 0;
@@ -49,9 +46,8 @@ void bn_mont_mul(const bn_mont *c, uint32_t *r, const uint32_t *a, const uint32_
         for (uint32_t j = 1; j < n; ++j) { uint64_t w = (uint64_t)t[j] + (uint64_t)q * c->m[j] + carry; t[j - 1] = (uint32_t)w; carry = w >> 32; }
         v = (uint64_t)t[n] + carry; t[n - 1] = (uint32_t)v; t[n] = t[n + 1] + (uint32_t)(v >> 32);
     }
-    uint32_t u[BN_MAX_LIMBS]; uint32_t borrow = sub_n(u, t, c->m, n);
-    const uint32_t *src = (t[n] || !borrow) ? u : t;
-    for (uint32_t i = 0; i < n; ++i) r[i] = src[i];
+    if (t[n] || bn_cmp(t, c->m, n) >= 0) sub_n(t, t, c->m, n);
+    for (uint32_t i = 0; i < n; ++i) r[i] = t[i];
 }
 
 int bn_mont_init(bn_mont *c, const uint32_t *mod, uint32_t n) {
@@ -61,7 +57,7 @@ int bn_mont_init(bn_mont *c, const uint32_t *mod, uint32_t n) {
     uint32_t inv = 1; for (int i = 0; i < 5; ++i) inv *= 2 - mod[0] * inv;          /* Newton: inverse of m0 modulo 2^32 */
     c->n0inv = (uint32_t)(0u - inv);
     /* R^2 mod m by doubling 1 for 2*32*n steps (R = 2^(32n)) */
-    uint32_t x[BN_MAX_LIMBS]; for (uint32_t i = 0; i < n; ++i) x[i] = 0; x[0] = 1;
+    static uint32_t x[BN_MAX_LIMBS]; for (uint32_t i = 0; i < n; ++i) x[i] = 0; x[0] = 1;        /* static: keeps the stack small (single-threaded) */
     for (uint32_t step = 0; step < 64 * n; ++step) bn_mod_add(c, x, x, x);
     for (uint32_t i = 0; i < n; ++i) c->r2[i] = x[i];
     return 1;
@@ -71,7 +67,7 @@ void bn_from_mont(const bn_mont *c, uint32_t *r, const uint32_t *a) { uint32_t o
 void bn_mod_one(const bn_mont *c, uint32_t *r) { uint32_t one[BN_MAX_LIMBS]; for (uint32_t i = 0; i < c->n; ++i) one[i] = 0; one[0] = 1; bn_to_mont(c, r, one); }
 
 void bn_mod_exp(const bn_mont *c, uint32_t *r, const uint32_t *base, const uint32_t *exp, uint32_t exp_limbs) {
-    uint32_t b[BN_MAX_LIMBS], acc[BN_MAX_LIMBS];
+    static uint32_t b[BN_MAX_LIMBS], acc[BN_MAX_LIMBS];
     bn_to_mont(c, b, base); bn_mod_one(c, acc);
     for (uint32_t i = bn_bits(exp, exp_limbs); i-- > 0;) {
         bn_mont_mul(c, acc, acc, acc);

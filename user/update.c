@@ -5,7 +5,7 @@
 #include "crypto/ed25519.h"
 /* update check | apply | status | rollback | auto [-q]       (see docs/UPDATES.md)
  * If /ETC/UPDATE.KEY (64 hex digits: the vendor's Ed25519 public key) exists, every manifest MUST carry a valid `sig` line over the text above it; an unsigned or wrongly signed manifest is rejected before anything is downloaded. Without the key file the client runs unauthenticated and says so.
- * Reads /ETC/UPDATE.CFG:   server=http://HOST[:PORT]/PREFIX   manifest=NAME (default manifest.txt)   channel=NAME   auto=off|check|apply
+ * Reads /ETC/UPDATE.CFG:   server=http(s)://HOST[:PORT]/PREFIX   layout=flat (GitHub release assets: /files/BIN/X.ELF is the asset BIN-X.ELF)   resolve=IP (connect there, for tests)   manifest=NAME (default manifest.txt)   channel=NAME   auto=off|check|apply
  * Files are fetched from  SERVER/NAME  (the manifest)  and  SERVER/files/BIN/ECHO.ELF  (a file), checked against the manifest's SHA-256 and
  * size, staged in /UPDATE/STAGE, and only then swapped in, one by one, with the old copies kept in /UPDATE/OLD so that a failure at any point
  * (or an interrupted run, found by /UPDATE/JOURNAL on the next start) puts everything back.
@@ -19,7 +19,7 @@
 
 static int quiet;
 static caldera_trust T; static int have_trust;
-static char server[160], manifest_name[40] = "manifest.txt", channel[16];
+static char server[160], manifest_name[40] = "manifest.txt", channel[16], resolve_ip[20]; static int layout_flat;
 static caldera_manifest M;
 static char textbuf[CALDERA_MANIFEST_MAX_BYTES + 1];
 
@@ -88,11 +88,14 @@ static int load_config(void) {
         size_t len = (size_t)(e - l); if (len && l[len - 1] == '\r') --len;
         if (len > 7 && !strncmp(l, "server=", 7) && len - 7 < sizeof server) { memcpy(server, l + 7, len - 7); server[len - 7] = 0; }
         else if (len > 9 && !strncmp(l, "manifest=", 9) && len - 9 < sizeof manifest_name) { memcpy(manifest_name, l + 9, len - 9); manifest_name[len - 9] = 0; }
+        else if (len > 8 && !strncmp(l, "resolve=", 8) && len - 8 < sizeof resolve_ip) { memcpy(resolve_ip, l + 8, len - 8); resolve_ip[len - 8] = 0; }
+        else if (len == 11 && !strncmp(l, "layout=flat", 11)) layout_flat = 1;
         else if (len > 8 && !strncmp(l, "channel=", 8) && len - 8 < sizeof channel) { memcpy(channel, l + 8, len - 8); channel[len - 8] = 0; }
         l = *e ? e + 1 : e;
     }
-    if (strncmp(server, "http://", 7)) { eprintf("update: %s needs a server=http://… line\n", CFG); return -1; }
-    size_t sl = strlen(server); while (sl > 7 && server[sl - 1] == '/') server[--sl] = 0;
+    int https = !strncmp(server, "https://", 8);
+    if (!https && strncmp(server, "http://", 7)) { eprintf("update: %s needs a server=http://… or https://… line\n", CFG); return -1; }
+    size_t sl = strlen(server); while (sl > 8 && server[sl - 1] == '/') server[--sl] = 0;
     return 0;
 }
 static const char *cfg_value(const char *key) {                                 /* a value from the config file, for auto= */
@@ -116,7 +119,9 @@ static int http_get(const char *path_suffix, const char *dest) {              /*
     size_t a = strlen(server), b = strlen(path_suffix);
     if (a + b + 1 > sizeof url) return -1;
     memcpy(url, server, a); memcpy(url + a, path_suffix, b + 1);
-    char *argv[] = { "fetch", "-T", "8", "-o", (char *)dest, url, 0 };
+    if (layout_flat && !strncmp(path_suffix, "/files/", 7)) { for (size_t k = a + 7; url[k]; ++k) if (url[k] == '/') url[k] = '-'; memmove(url + a + 1, url + a + 7, strlen(url + a + 7) + 1); }   /* GitHub release assets are flat: /files/BIN/X.ELF is the asset BIN-X.ELF */
+    char *argv[] = { "fetch", "-T", "20", "-o", (char *)dest, url, 0 };
+    if (resolve_ip[0]) { argv[1] = "-R"; argv[2] = resolve_ip; }
     int64_t pid = sys_spawn("/BIN/FETCH.ELF", argv, CALDERA_CAP_NET);
     if (pid < 0) { eprintf("update: cannot start fetch (error %d)\n", (int)pid); return -1; }
     int64_t st = 0;

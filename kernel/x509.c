@@ -194,7 +194,7 @@ int caldera_x509_verify_chain(const x509_span *certs, unsigned n, const caldera_
      * such as a cross-signed root, which must not stop a shorter path that ends in a trusted root from being accepted. Only then check the next link. */
     for (unsigned j = 0; j < n; ++j) {
         const caldera_x509 *top = &c[j];
-        size_t pos = 0; int index = 0; caldera_x509 a;
+        size_t pos = 0; int index = 0; static caldera_x509 a;
         while (anchors && pos + 4 <= anchors->len) {
             size_t al = ((size_t)anchors->data[pos] << 24) | ((size_t)anchors->data[pos + 1] << 16) | ((size_t)anchors->data[pos + 2] << 8) | anchors->data[pos + 3];
             pos += 4; if (al > anchors->len - pos) return X509_E_PARSE;

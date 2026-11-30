@@ -76,4 +76,10 @@ static inline int resolve_name(const char *name, uint32_t server, uint32_t *ip) 
     sys_close((int)fd);
     return 2;
 }
+/* Read up to cap bytes of a small file; returns the byte count, or a negative error. */
+static inline int64_t tio_read_file_simple(const char *path, void *buf, size_t cap) {
+    int64_t fd = sys_open(path, CALDERA_O_RDONLY); if (fd < 0) return fd;
+    size_t have = 0; int64_t r; while (have < cap && (r = sys_read((int)fd, (char *)buf + have, cap - have)) > 0) have += (size_t)r;
+    sys_close((int)fd); return (int64_t)have;
+}
 #endif

@@ -48,7 +48,7 @@ static int jinf(const curve_t *c, const jp *a) { return bn_is_zero(a->z, c->n); 
 static void jdouble(const curve_t *c, jp *r, const jp *a) {
     const bn_mont *f = &c->p; uint32_t n = c->n;
     if (jinf(c, a)) { *r = *a; return; }
-    uint32_t delta[L], gamma[L], beta[L], alpha[L], t1[L], t2[L], x3[L], z3[L], y3[L];
+    static uint32_t delta[L], gamma[L], beta[L], alpha[L], t1[L], t2[L], x3[L], z3[L], y3[L];      /* static scratch: user stacks are 8 KiB */
     bn_mont_mul(f, delta, a->z, a->z); bn_mont_mul(f, gamma, a->y, a->y); bn_mont_mul(f, beta, a->x, gamma);
     bn_mod_sub(f, t1, a->x, delta); bn_mod_add(f, t2, a->x, delta); bn_mont_mul(f, alpha, t1, t2);
     bn_mod_add(f, t1, alpha, alpha); bn_mod_add(f, alpha, t1, alpha);                         /* 3 (X - Z^2)(X + Z^2) */
@@ -65,7 +65,7 @@ static void jadd(const curve_t *c, jp *r, const jp *p, const jp *q) {
     const bn_mont *f = &c->p; uint32_t n = c->n;
     if (jinf(c, p)) { *r = *q; return; }
     if (jinf(c, q)) { *r = *p; return; }
-    uint32_t z1z1[L], z2z2[L], u1[L], u2[L], s1[L], s2[L], h[L], i[L], j[L], rr[L], v[L], t[L], x3[L], y3[L], z3[L];
+    static uint32_t z1z1[L], z2z2[L], u1[L], u2[L], s1[L], s2[L], h[L], i[L], j[L], rr[L], v[L], t[L], x3[L], y3[L], z3[L];
     bn_mont_mul(f, z1z1, p->z, p->z); bn_mont_mul(f, z2z2, q->z, q->z);
     bn_mont_mul(f, u1, p->x, z2z2); bn_mont_mul(f, u2, q->x, z1z1);
     bn_mont_mul(f, t, q->z, z2z2); bn_mont_mul(f, s1, p->y, t);
@@ -83,7 +83,7 @@ static void jadd(const curve_t *c, jp *r, const jp *p, const jp *q) {
 static int on_curve(const curve_t *c, const uint32_t *x, const uint32_t *y) {         /* x, y normal domain */
     const bn_mont *f = &c->p; uint32_t n = c->n;
     if (bn_cmp(x, f->m, n) >= 0 || bn_cmp(y, f->m, n) >= 0) return 0;
-    uint32_t xm[L], ym[L], bm[L], l[L], r[L], t[L];
+    static uint32_t xm[L], ym[L], bm[L], l[L], r[L], t[L];
     bn_to_mont(f, xm, x); bn_to_mont(f, ym, y); bn_to_mont(f, bm, c->b);
     bn_mont_mul(f, l, ym, ym);
     bn_mont_mul(f, r, xm, xm); bn_mont_mul(f, r, r, xm);                              /* x^3 */
@@ -97,22 +97,22 @@ int caldera_ecdsa_verify(caldera_curve k, const uint8_t *pub, size_t pub_len, co
     if ((k != CALDERA_P256 && k != CALDERA_P384) || !pub || !hash || !rb || !sb) return 0;
     curve_t *c = curve_get(k); uint32_t n = c->n; size_t cb = c->bytes;
     if (pub_len != 1 + 2 * cb || pub[0] != 4 || r_len == 0 || s_len == 0 || hash_len == 0) return 0;
-    uint32_t qx[L], qy[L], r[L], s[L];
+    static uint32_t qx[L], qy[L], r[L], s[L];
     if (!bn_from_bytes(qx, L, pub + 1, cb) || !bn_from_bytes(qy, L, pub + 1 + cb, cb)) return 0;
     if (!bn_from_bytes(r, L, rb, r_len) || !bn_from_bytes(s, L, sb, s_len)) return 0;
     if (bn_is_zero(r, n) || bn_is_zero(s, n) || bn_cmp(r, c->q.m, n) >= 0 || bn_cmp(s, c->q.m, n) >= 0) return 0;
     for (uint32_t i = n; i < L; ++i) if (r[i] || s[i]) return 0;
     if (!on_curve(c, qx, qy)) return 0;
     /* e = leftmost bits of the hash, reduced mod n */
-    uint32_t e[L]; bn_from_bytes(e, L, hash, hash_len > cb ? cb : hash_len);
+    static uint32_t e[L]; bn_from_bytes(e, L, hash, hash_len > cb ? cb : hash_len);
     if (bn_cmp(e, c->q.m, n) >= 0) bn_mod_sub(&c->q, e, e, c->q.m);
     /* w = s^-1; u1 = e w; u2 = r w (mod n) */
-    uint32_t w[L], wm[L], u1[L], u2[L];
+    static uint32_t w[L], wm[L], u1[L], u2[L];
     bn_mod_exp(&c->q, w, s, c->qm2, n); bn_to_mont(&c->q, wm, w);
     bn_mont_mul(&c->q, u1, e, wm); bn_mont_mul(&c->q, u2, r, wm);
     /* R = u1 G + u2 Q (Shamir's trick) */
-    jp g, q, gq, acc, tab[4];
-    uint32_t one[L]; bn_mod_one(&c->p, one);
+    static jp g, q, gq, acc, tab[4];
+    static uint32_t one[L]; bn_mod_one(&c->p, one);
     bn_to_mont(&c->p, g.x, c->gx); bn_to_mont(&c->p, g.y, c->gy); cp(g.z, one, n);
     bn_to_mont(&c->p, q.x, qx); bn_to_mont(&c->p, q.y, qy); cp(q.z, one, n);
     jadd(c, &gq, &g, &q);
@@ -125,7 +125,7 @@ int caldera_ecdsa_verify(caldera_curve k, const uint8_t *pub, size_t pub_len, co
         if (sel) jadd(c, &acc, &acc, &tab[sel]);
     }
     if (jinf(c, &acc)) return 0;
-    uint32_t zn[L], zi[L], zim[L], zi2[L], xm[L], xr[L];
+    static uint32_t zn[L], zi[L], zim[L], zi2[L], xm[L], xr[L];
     bn_from_mont(&c->p, zn, acc.z); bn_mod_exp(&c->p, zi, zn, c->pm2, n); bn_to_mont(&c->p, zim, zi);
     bn_mont_mul(&c->p, zi2, zim, zim); bn_mont_mul(&c->p, xm, acc.x, zi2); bn_from_mont(&c->p, xr, xm);
     if (bn_cmp(xr, c->q.m, n) >= 0) bn_mod_sub(&c->q, xr, xr, c->q.m);
@@ -137,7 +137,7 @@ static size_t hlen_of(caldera_hash_alg a) { return a == CALDERA_HASH_SHA384 ? 48
 static int rsa_public(const uint8_t *nb, size_t nl, const uint8_t *eb, size_t el, const uint8_t *sig, size_t sl, uint8_t *em, size_t *emlen) {
     while (nl && nb[0] == 0) { ++nb; --nl; }
     if (nl < 256 || nl > 512 || sl != nl || el == 0 || el > 4) return 0;
-    uint32_t nm[BN_MAX_LIMBS], s[BN_MAX_LIMBS], e[2], r[BN_MAX_LIMBS];
+    static uint32_t nm[BN_MAX_LIMBS], s[BN_MAX_LIMBS], e[2], r[BN_MAX_LIMBS];
     uint32_t limbs = (uint32_t)((nl + 3) / 4);
     if (!bn_from_bytes(nm, limbs, nb, nl) || !bn_from_bytes(s, limbs, sig, sl) || !bn_from_bytes(e, 2, eb, el)) return 0;
     static bn_mont ctx;

@@ -86,7 +86,7 @@ int caldera_tls_start(tls_t *t) {
 const uint8_t *caldera_tls_out(const tls_t *t, size_t *len) { if (!t || !len) return 0; *len = t->out_len - t->out_pos; return t->out + t->out_pos; }
 void caldera_tls_out_consume(tls_t *t, size_t n) { size_t left = t->out_len - t->out_pos; t->out_pos += n > left ? left : n; if (t->out_pos == t->out_len) t->out_pos = t->out_len = 0; }
 
-static int on_server_hello(tls_t *t, const uint8_t *msg, size_t n) {              /* msg: whole handshake message */
+__attribute__((noinline)) static int on_server_hello(tls_t *t, const uint8_t *msg, size_t n) {              /* msg: whole handshake message */
     if (n < 4 + 2 + 32 + 1) return tls_fail(t, TLS_E_PROTOCOL);
     const uint8_t *b = msg + 4; size_t bl = n - 4, o = 0;
     if (b[0] != 3 || b[1] != 3) return tls_fail(t, TLS_E_PROTOCOL);
@@ -126,12 +126,12 @@ static int on_server_hello(tls_t *t, const uint8_t *msg, size_t n) {            
     return TLS_OK;
 }
 
-static int on_certificate(tls_t *t, const uint8_t *msg, size_t n) {
+__attribute__((noinline)) static int on_certificate(tls_t *t, const uint8_t *msg, size_t n) {
     if (n < 4 + 1 + 3) return tls_fail(t, TLS_E_PROTOCOL);
     const uint8_t *b = msg + 4; size_t bl = n - 4, o = 0;
     if (b[o++] != 0) return tls_fail(t, TLS_E_PROTOCOL);                           /* certificate_request_context must be empty */
     size_t ll = ((size_t)b[o] << 16) | ((size_t)b[o + 1] << 8) | b[o + 2]; o += 3; if (o + ll != bl) return tls_fail(t, TLS_E_PROTOCOL);
-    x509_span chain[X509_MAX_CHAIN]; unsigned nc = 0;
+    static x509_span chain[X509_MAX_CHAIN]; unsigned nc = 0;
     while (o < bl) {
         if (o + 3 > bl) return tls_fail(t, TLS_E_PROTOCOL);
         size_t cl = ((size_t)b[o] << 16) | ((size_t)b[o + 1] << 8) | b[o + 2]; o += 3; if (cl == 0 || o + cl + 2 > bl) return tls_fail(t, TLS_E_PROTOCOL);
@@ -151,7 +151,7 @@ static int on_certificate(tls_t *t, const uint8_t *msg, size_t n) {
     return TLS_OK;
 }
 
-static int on_cert_verify(tls_t *t, const uint8_t *msg, size_t n) {
+__attribute__((noinline)) static int on_cert_verify(tls_t *t, const uint8_t *msg, size_t n) {
     if (n < 4 + 4) return tls_fail(t, TLS_E_PROTOCOL);
     const uint8_t *b = msg + 4; size_t bl = n - 4;
     unsigned scheme = ((unsigned)b[0] << 8) | b[1]; size_t sl = ((size_t)b[2] << 8) | b[3]; if (4 + sl != bl) return tls_fail(t, TLS_E_PROTOCOL);
@@ -174,7 +174,7 @@ static int on_cert_verify(tls_t *t, const uint8_t *msg, size_t n) {
     return TLS_OK;
 }
 
-static int on_finished(tls_t *t, const uint8_t *msg, size_t n) {
+__attribute__((noinline)) static int on_finished(tls_t *t, const uint8_t *msg, size_t n) {
     if (n != 4 + 32) return tls_fail(t, TLS_E_PROTOCOL);
     uint8_t fk[32], th[32], mac[32];
     expand_label(t->s_hs, "finished", 0, 0, fk, 32); transcript_hash(t, th);
@@ -196,7 +196,7 @@ static int on_finished(tls_t *t, const uint8_t *msg, size_t n) {
     return TLS_OK;
 }
 
-static int on_post_handshake(tls_t *t, uint8_t type, const uint8_t *msg, size_t n) {
+__attribute__((noinline)) static int on_post_handshake(tls_t *t, uint8_t type, const uint8_t *msg, size_t n) {
     if (type == 4) return TLS_OK;                                                    /* NewSessionTicket: no resumption, ignored */
     if (type == 24 && n == 5 && msg[4] <= 1) {                                       /* KeyUpdate */
         uint8_t ns[32]; expand_label(t->s_ap, "traffic upd", 0, 0, ns, 32); copy(t->s_ap, ns, 32); wipe(ns, 32);
