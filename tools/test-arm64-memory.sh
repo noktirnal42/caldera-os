@@ -162,8 +162,14 @@ clang -std=c11 -Wall -Wextra -Werror tests/bootcfg_test.c kernel/bootcfg.c -o bu
 clang -std=c11 -Wall -Wextra -Werror $SAN tests/bootcfg_test.c kernel/bootcfg.c -o build/tests/bootcfg_test
 build/tests/bootcfg_test
 python3 -I tools/gen_clock_vectors.py build/tests/clock-vectors.txt
-clang -std=c11 -Wall -Wextra -Werror $SAN tests/clock_test.c kernel/timeutil.c kernel/clock_core.c kernel/sntp.c -o build/tests/clock_test
+clang -std=c11 -Wall -Wextra -Werror $SAN tests/clock_test.c kernel/timeutil.c kernel/clock_core.c kernel/leap.c kernel/sntp.c -o build/tests/clock_test
 build/tests/clock_test build/tests/clock-vectors.txt
+python3 -I tools/gen_tz_vectors.py build/tests/zoneinfo
+clang -std=c11 -Wall -Wextra -Werror $SAN tests/tz_test.c kernel/tz.c -o build/tests/tz_test
+build/tests/tz_test build/tests/zoneinfo
+python3 -I tools/gen_ntpauth_vectors.py build/tests/ntpauth-vectors.txt
+clang -std=c11 -Wall -Wextra -Werror $SAN -I kernel tests/ntpauth_test.c kernel/ntp_auth.c kernel/sntp.c kernel/crypto/sha256.c kernel/crypto/sha512.c -o build/tests/ntpauth_test
+build/tests/ntpauth_test build/tests/ntpauth-vectors.txt
 clang -std=c11 -Wall -Wextra -Werror tests/gfx_test.c kernel/gfx/gfx.c kernel/gfx/desktop.c kernel/gfx/wallpaper.c kernel/gfx/wm.c -o build/tests/gfx_test
 build/tests/gfx_test
 clang -std=c11 -Wall -Wextra -Werror tests/hkdf_test.c kernel/crypto/hkdf.c kernel/crypto/sha256.c -o build/tests/hkdf_test

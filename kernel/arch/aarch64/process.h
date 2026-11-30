@@ -97,7 +97,8 @@ typedef struct {
     int (*getrandom)(void *buf, UINT64 len, UINT32 flags);
     /* A/B kernel slots (needs CALDERA_CAP_BOOT, checked by the caller): op as in CALDERA_SYS_BOOTSLOT; `buf` is a kernel buffer (the status struct, or the path). 0 callback: E_NOSYS. */
     INT64 (*bootslot)(caldera_process *p, UINT32 op, void *buf, UINT64 arg);
-    /* Wall clock: op 0 fills a caldera_clock_info; op 1 sets the time (arg microseconds, buf points to the UINT32 source) and returns 0 or CALDERA_E_INVAL. 0 callback: E_NOSYS. */
+    /* Wall clock: op 0 fills a caldera_clock_info; op 1 sets the time (arg microseconds, buf points to the UINT32 source) and returns 0 or CALDERA_E_INVAL; op 2 adjusts (arg: signed microseconds, buf: the UINT32 source): 1 slewing, 0 stepped, negative refused;
+     op 3 fills a caldera_time_info; op 4 sets the time zone from the TZif file in buf (arg: length); op 5 notes a leap indicator (arg 0-3); op 6 fills a caldera_zone_query. 0 callback: E_NOSYS. */
     INT64 (*clock)(UINT32 op, UINT64 arg, void *buf);
 } caldera_sys_ops;
 

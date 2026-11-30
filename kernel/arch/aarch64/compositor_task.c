@@ -41,11 +41,15 @@ static void copy_rect(const caldera_surface *dst, const caldera_surface *src, in
 static void update_status(void) {
     int64_t now = caldera_wall_now_us();
     char text[48]; unsigned i = 0;
-    if (now > 0) { char t[20]; caldera_format_bar(now / 1000000, t); for (; t[i] && i < 24; ++i) text[i] = t[i]; const char *tail = " UTC  LIVE"; for (unsigned k = 0; tail[k]; ++k) text[i++] = tail[k]; }
-    else { const char *s = "NO CLOCK  LIVE"; for (; s[i]; ++i) text[i] = s[i]; }
+    if (now > 0) {                                                                                    /* local time in the system's zone, with its abbreviation (UTC until a zone is set) */
+        int32_t off, dst; char abbr[8]; caldera_zone_at(now / 1000000, &off, &dst, abbr);
+        char t[20]; caldera_format_bar(now / 1000000 + off, t); for (; t[i] && i < 24; ++i) text[i] = t[i];
+        text[i++] = ' '; for (unsigned k = 0; abbr[k] && k < 7; ++k) text[i++] = abbr[k];
+        const char *tail = "  LIVE"; for (unsigned k = 0; tail[k]; ++k) text[i++] = tail[k];
+    } else { const char *s = "NO CLOCK  LIVE"; for (; s[i]; ++i) text[i] = s[i]; }
     text[i] = 0;
     unsigned same = 1; for (unsigned k = 0; k < sizeof comp.status; ++k) { if (comp.status[k] != text[k]) { same = 0; break; } if (!text[k]) break; }
-    if (!same) { caldera_comp_set_status(&comp, text); comp.events += 0; }
+    if (!same) { caldera_comp_set_status(&comp, text); if (logf) log_line("top bar: ", text); }
 }
 
 static void draw_scene(void) {

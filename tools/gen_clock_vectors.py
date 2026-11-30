@@ -52,4 +52,41 @@ for i in range(400):
     emit("ntp", packet(stratum=0, origin=t1, rx=fixed(rxu), tx=fixed(txu)).hex(), t1, t4, "ERR STRATUM"); emit("ntp", packet(li=3, origin=t1, rx=fixed(rxu), tx=fixed(txu)).hex(), t1, t4, "ERR UNSYNC")
     emit("ntp", packet(origin=t1 ^ 1, rx=fixed(rxu), tx=fixed(txu)).hex(), t1, t4, "ERR ORIGIN")
     emit("ntp", packet(origin=t1, rx=fixed(rxu), tx=fixed(txu)).hex(), t1, fixed(t1u + 400_000_000), expect(pkt, t1, fixed(t1u + 400_000_000)))   # a very late reply
+# ---- leap seconds: an independent model. TAI-UTC is 10 s plus the signed number of leap seconds whose midnight has passed; the inverse (TAI -> UTC) is found by
+# search, not by the piecewise formula the C code uses. Scenarios: "leap" = the real table; "leapi" = one more insertion at 2027-01-01 (a leap indicator was seen on
+# 2026-12-31); "leapd" = a deletion at 2027-07-01 (seen on 2027-06-30).
+import calendar
+LEAPS = []
+off = 10
+for line in open("/usr/share/zoneinfo/leapseconds"):
+    if not line.startswith("Leap"): continue
+    _, y, mon, d, hms, sign, stat = line.split()
+    off += 1 if sign == "+" else -1
+    LEAPS.append((int((dt.datetime(int(y), list(calendar.month_abbr).index(mon), int(d), tzinfo=UTC) + dt.timedelta(days=1)).timestamp()), off))
+JAN27 = int(dt.datetime(2027, 1, 1, tzinfo=UTC).timestamp()); JUL27 = int(dt.datetime(2027, 7, 1, tzinfo=UTC).timestamp())
+SCEN = {"leap": [], "leapi": [(JAN27, 38)], "leapd": [(JUL27, 36)]}
+def leap_off(u, ev):
+    o = 10
+    for at, f in ev:
+        if at <= u: o = f
+    return o
+def leap_t2u(T, ev):
+    ts, frac = divmod(T, 1_000_000)
+    for o in range(5, 60):                                         # ascending: where two answers exist (a deleted second) the later one is the real one
+        if leap_off(ts - o, ev) == o: return (ts - o) * 1_000_000 + frac, 0
+    prevs = [10] + [f for _, f in ev]
+    for (at, f), prev in zip(ev, prevs):
+        if prev < f and at + prev <= ts < at + f: return (at - 1) * 1_000_000 + 999_999, 1
+    raise AssertionError(T)
+for name, extra in SCEN.items():
+    ev = LEAPS + extra
+    probes = []
+    for at, f in ev:
+        for dsec in range(-4, 6):
+            for frac in (0, 1, 999_999, 500_000): probes.append((at + dsec) * 1_000_000 + frac)
+    probes += [rnd.randint(63_072_000, 4_100_000_000) * 1_000_000 + rnd.randint(0, 999_999) for _ in range(3000)]
+    probes += [rnd.randint(1_700_000_000, 1_830_000_000) * 1_000_000 + rnd.randint(0, 999_999) for _ in range(2000)]
+    for u in probes: emit(name + "_u2t", u, u + leap_off(u // 1_000_000, ev) * 1_000_000)
+    for T in [leap_off(u // 1_000_000, ev) * 1_000_000 + u for u in probes] + [(at + base + k) * 1_000_000 + frac for (at, f), prev in zip(ev, [10] + [x for _, x in ev]) for base in (prev, f) for k in range(-3, 4) for frac in (0, 250_000, 999_999)]:
+        u, inl = leap_t2u(T, ev); emit(name + "_t2u", T, u, inl)
 out.close()

@@ -15,9 +15,13 @@ read OFFSET SIZE < <(python3 -I tools/make_gpt.py "$OUT" 48)
 mformat -i "$OUT@@$OFFSET" -F -c 1 -T $(( SIZE / 512 )) -v CALDERAFS ::
 for entry in "$WORK"/tree/*; do mcopy -i "$OUT@@$OFFSET" -s -m "$entry" ::/; done
 mmd -i "$OUT@@$OFFSET" ::/BIN
-for prog in init hello evil spin echo cat ls wc mkdir rm cp grep head pwd tail sort uniq touch mv tee find tr cut seq basename dirname sed sleep uptime diff nc host fetch httpd update random tether tetherd date ntp sh; do
+for prog in init hello evil spin echo cat ls wc mkdir rm cp grep head pwd tail sort uniq touch mv tee find tr cut seq basename dirname sed sleep uptime diff nc host fetch httpd update random tether tetherd date ntp tz sh; do
   [[ -f build/arm64/user/$prog.elf ]] && mcopy -i "$OUT@@$OFFSET" -o build/arm64/user/$prog.elf ::/BIN/${(U)prog}.ELF
 done
 mmd -i "$OUT@@$OFFSET" ::/ETC
 mcopy -i "$OUT@@$OFFSET" -o user/etc/test.sh ::/ETC/TEST.SH
+# time zones: compiled tz database files under /ETC/ZONEINFO (tools/zones.txt), and the default zone
+mkdir -p "$WORK/zoneinfo" && python3 -I tools/make-zoneinfo.py "$WORK/zoneinfo" > /dev/null
+mcopy -i "$OUT@@$OFFSET" -s -m "$WORK/zoneinfo" ::/ETC/
+print "UTC" > "$WORK/tz"; mcopy -i "$OUT@@$OFFSET" -o "$WORK/tz" ::/ETC/TZ
 print "created $OUT (partition at byte $OFFSET)"

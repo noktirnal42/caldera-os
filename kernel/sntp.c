@@ -32,11 +32,11 @@ int caldera_sntp_parse_response(const uint8_t *p, size_t n, uint64_t t1, uint64_
     int64_t delay = (T4 - T1) - (T3 - T2);
     if (delay < -10000 || delay > 60LL * 1000000LL) return SNTP_E_DELAY;     /* impossible or absurd round trips */
     if (T3 < T2) return SNTP_E_TIME;
-    r->offset_us = ((T2 - T1) + (T3 - T4)) / 2; r->delay_us = delay < 0 ? 0 : delay; r->stratum = p[1]; r->version = (uint8_t)vn; r->server_unix_us = T3;
+    r->offset_us = ((T2 - T1) + (T3 - T4)) / 2; r->delay_us = delay < 0 ? 0 : delay; r->stratum = p[1]; r->version = (uint8_t)vn; r->server_unix_us = T3; r->leap = (uint8_t)li; r->authenticated = 0;
     return SNTP_OK;
 }
 const char *caldera_sntp_error(int c) {
     switch (c) { case SNTP_OK: return "ok"; case SNTP_E_SHORT: return "reply too short"; case SNTP_E_MODE: return "not a server reply"; case SNTP_E_VERSION: return "unsupported NTP version";
     case SNTP_E_STRATUM: return "server refused (stratum 0, kiss of death) or invalid stratum"; case SNTP_E_UNSYNC: return "server is not synchronised"; case SNTP_E_ORIGIN: return "reply does not echo our request (spoofed or stale)";
-    case SNTP_E_TIME: return "implausible timestamps"; case SNTP_E_DELAY: return "implausible round trip"; default: return "error"; }
+    case SNTP_E_TIME: return "implausible timestamps"; case SNTP_E_DELAY: return "implausible round trip"; case SNTP_E_AUTH: return "the reply is not authenticated with our key (missing, wrong key or tampered)"; case SNTP_E_NAK: return "the server does not accept our key (crypto-NAK)"; default: return "error"; }
 }

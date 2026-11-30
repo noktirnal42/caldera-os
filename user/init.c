@@ -48,6 +48,9 @@ int main(int argc, char **argv) {
     int64_t status = -1;
     caldera_clock_info boot_clock = {0}; sys_clock_get(&boot_clock);                     /* what the kernel set at boot, before any test touches the clock */
 
+    /* The system time zone: apply /ETC/TZ to the kernel (silent when there is none). */
+    { char *tz[] = { "tz", "-s", 0 }; int64_t tp = sys_spawn("/BIN/TZ.ELF", tz, CALDERA_CAP_TIME); if (tp > 0) sys_wait(tp, &status); }
+
     /* Automatic updates: only if the administrator created /ETC/UPDATE.CFG; `update auto` itself obeys its auto= line (off, check or apply). */
     { caldera_user_stat cst;
       if (sys_stat("/ETC/UPDATE.CFG", &cst) == 0) { char *ua[] = { "update", "-q", "auto", 0 }; int64_t upid = sys_spawn("/BIN/UPDATE.ELF", ua, CALDERA_CAP_NET | CALDERA_CAP_SPAWN); if (upid > 0) sys_wait(upid, &status); } }
@@ -514,6 +517,119 @@ int main(int argc, char **argv) {
                   char *n5[] = { "ntp", "-s", "-p", "12300", "10.0.2.2", 0 }; np = sys_spawn("/BIN/NTP.ELF", n5, CALDERA_CAP_NET); sys_wait(np, &status); check_eq(status, 3, "ntp -s without the TIME right is refused");
                   if (!fails) printf("init: ntp ok\n");
               } }
+            /* Time zones, leap seconds, slewing and authenticated NTP, only when the harness asks: tools/test-time.sh (it starts the NTP servers and compares what is printed here with Python) */
+            { caldera_user_stat tmk;
+              if (sys_stat("/ETC/TIME.ON", &tmk) == 0) {
+                  uint64_t tc = CALDERA_CAP_NET | CALDERA_CAP_TIME;
+                  /* -- zones: every "ZONE UNIX" line of /ETC/ZTEST.TXT is looked up through the real kernel path (tz, then date -d @UNIX); the host compares the answers with Python's zoneinfo -- */
+                  { static char zt[6000]; int64_t zf = sys_open("/ETC/ZTEST.TXT", CALDERA_O_RDONLY); int zn = 0;
+                    if (zf >= 0) { int64_t r; while (zn < (int)sizeof zt - 1 && (r = sys_read(zf, zt + zn, (uint64_t)((int)sizeof zt - 1 - zn))) > 0) zn += (int)r; sys_close(zf); }
+                    zt[zn] = 0; int lines = 0;
+                    for (char *ln = zt; *ln;) {
+                        char *eol = ln; while (*eol && *eol != '\n') ++eol; char had = *eol; *eol = 0;
+                        char *sp = ln; while (*sp && *sp != ' ') ++sp;
+                        if (*sp) { *sp = 0; char *name = ln, *unixs = sp + 1; char at[24]; at[0] = '@'; int ai = 0; while (unixs[ai] && ai < 20) { at[1 + ai] = unixs[ai]; ++ai; } at[1 + ai] = 0;
+                            char *za[] = { "tz", name, 0 }; int64_t zp = sys_spawn("/BIN/TZ.ELF", za, CALDERA_CAP_TIME); int64_t zs = -1; if (zp > 0) sys_wait(zp, &zs);
+                            char *da[] = { "date", "-d", at, 0 }; spawn_caps = 0; int dn = run_capture("/BIN/DATE.ELF", da, -1, out, sizeof out, &status);
+                            if (zs != 0 || dn <= 0) { ++fails; eprintf("init: FAILED: zone lookup %s %s (tz status %d)\n", name, unixs, (int)zs); }
+                            else printf("init: ztest %s %s => %s", name, unixs, out);
+                            ++lines; }
+                        ln = had ? eol + 1 : eol;
+                    }
+                    check(lines > 0, "the zone test list was read"); }
+                  /* -- zone errors -- */
+                  { char *e1[] = { "tz", "Nowhere/Land", 0 }; int64_t ep = sys_spawn("/BIN/TZ.ELF", e1, CALDERA_CAP_TIME); sys_wait(ep, &status); check_eq(status, 1, "an unknown zone is refused");
+                    char *e2[] = { "tz", "../ETC/TZ", 0 }; ep = sys_spawn("/BIN/TZ.ELF", e2, CALDERA_CAP_TIME); sys_wait(ep, &status); check_eq(status, 2, "a zone name with .. is refused");
+                    char *e3[] = { "tz", "Asia/Tokyo", 0 }; ep = sys_spawn("/BIN/TZ.ELF", e3, 0); sys_wait(ep, &status); check_eq(status, 3, "tz without the TIME right is refused");
+                    char *e4[] = { "tz", "Europe/Paris", 0 }; ep = sys_spawn("/BIN/TZ.ELF", e4, CALDERA_CAP_TIME); sys_wait(ep, &status); check_eq(status, 0, "switch to Europe/Paris");
+                    { int64_t bf = sys_open("/ETC/ZONEINFO/BADZONE", CALDERA_O_WRONLY | CALDERA_O_CREAT | CALDERA_O_TRUNC); if (bf >= 0) { write_all((int)bf, "TZif2 this is not a time zone file at all, only garbage that looks like a header", 78); sys_close(bf); } }
+                    char *e5[] = { "tz", "BADZONE", 0 }; ep = sys_spawn("/BIN/TZ.ELF", e5, CALDERA_CAP_TIME); sys_wait(ep, &status); check_eq(status, 1, "a corrupt zone file is refused");
+                    char *d9[] = { "date", "-d", "@1700000000", 0 }; spawn_caps = 0; int dn = run_capture("/BIN/DATE.ELF", d9, -1, out, sizeof out, &status);
+                    check(dn > 0 && contains(out, "CET"), "after the refusal the previous zone (Paris) is still in force");
+                    sys_unlink("/ETC/ZONEINFO/BADZONE");
+                    char *e6[] = { "tz", "Asia/Kolkata", 0 }; ep = sys_spawn("/BIN/TZ.ELF", e6, CALDERA_CAP_TIME); sys_wait(ep, &status);
+                    char *e7[] = { "tz", "UTC", 0 }; ep = sys_spawn("/BIN/TZ.ELF", e7, CALDERA_CAP_TIME); sys_wait(ep, &status);      /* a switch to UTC records "UTC" in /ETC/TZ... */
+                    char *e8[] = { "tz", "-s", 0 }; ep = sys_spawn("/BIN/TZ.ELF", e8, CALDERA_CAP_TIME); sys_wait(ep, &status); check_eq(status, 0, "tz -s applies the remembered zone");
+                    char *e9[] = { "tz", "Asia/Kolkata", 0 }; ep = sys_spawn("/BIN/TZ.ELF", e9, CALDERA_CAP_TIME); sys_wait(ep, &status);
+                    char *e10[] = { "tz", 0 }; spawn_caps = 0; dn = run_capture("/BIN/TZ.ELF", e10, -1, out, sizeof out, &status); check(dn > 0 && contains(out, "Asia/Kolkata (IST, UTC+05:30"), "tz shows the zone from /ETC/TZ and its offset");
+                    char *e11[] = { "tz", "-l", 0 }; dn = run_capture("/BIN/TZ.ELF", e11, -1, out, sizeof out, &status); check(dn > 200 && contains(out, "America/New_York") && contains(out, "Australia/Lord_Howe"), "tz -l lists the installed zones");
+                    /* the zone stays Asia/Kolkata: the desktop (started after these tests) must show it in its top bar */ }
+                  /* -- NTP authentication, slewing, stepping -- */
+                  { char *dz[] = { "date", "-s", "1796049432", 0 }; int64_t dzp = sys_spawn("/BIN/DATE.ELF", dz, CALDERA_CAP_TIME); sys_wait(dzp, &status);      /* a wrong clock, so the first correction is certainly a step */
+                    char *n0[] = { "ntp", "-s", "-p", "12330", "10.0.2.2", 0 }; int64_t np = sys_spawn("/BIN/NTP.ELF", n0, tc); sys_wait(np, &status); check_eq(status, 0, "ntp -s steps the clock to an accurate time first (the RTC has whole seconds only)");
+                    caldera_time_info t0; sys_clock_info(&t0); check(!(t0.flags & CALDERA_TIME_SLEWING) || t0.slew_us < 20000, "after the first correction at most a little slew remains");
+                    /* a server 100 ms ahead, authenticated with key 7 (SHA-256): slewed, not stepped */
+                    char *n1[] = { "ntp", "-s", "-k", "7", "-p", "12310", "10.0.2.2", 0 }; spawn_caps = tc; int nn = run_capture("/BIN/NTP.ELF", n1, -1, out, sizeof out, &status);
+                    check_eq(status, 0, "ntp -k 7: an authenticated reply under the right key is accepted"); check(nn > 0 && contains(out, "(authenticated)") && contains(out, "slewing the clock"), "the correction is slewed, and the reply reported as authenticated");
+                    caldera_time_info a, b; sys_clock_info(&a); int64_t ma = sys_time();
+                    check((a.flags & CALDERA_TIME_SLEWING) && a.slew_us > 60000 && a.slew_us < 140000, "the clock owes about 100 ms of slew");
+                    int64_t prev = (int64_t)a.seconds * 1000000 + a.micros; int mono_ok = 1;
+                    for (int k = 0; k < 40; ++k) { sys_sleep(200); caldera_time_info c; sys_clock_info(&c); int64_t now = (int64_t)c.seconds * 1000000 + c.micros; if (now < prev) mono_ok = 0; prev = now; }
+                    sys_clock_info(&b); int64_t mb = sys_time();
+                    int64_t clock_us = ((int64_t)b.seconds * 1000000 + b.micros) - ((int64_t)a.seconds * 1000000 + a.micros), mono_us = (mb - ma) * 1000;
+                    int64_t gain = clock_us - mono_us, paid = a.slew_us - b.slew_us;                    /* the clock must have run fast by about 500 us per second, and owe that much less */
+                    printf("init: slew over %d ms: clock gained %d us, debt fell by %d us\n", (int)(mb - ma), (int)gain, (int)paid);
+                    check(mono_ok, "the clock never went backwards while slewing");
+                    check(gain > (mb - ma) * 500 / 1000 * 9 / 10 - 1500 && gain < (mb - ma) * 500 / 1000 * 11 / 10 + 1500, "the slewing clock runs fast by 500 ppm");
+                    check(paid > gain - 1500 && paid < gain + 1500, "the remaining debt falls by exactly what the clock gained");
+                    /* a server 400 ms ahead: stepped at once */
+                    char *n2[] = { "ntp", "-s", "-k", "7", "-p", "12311", "10.0.2.2", 0 }; nn = run_capture("/BIN/NTP.ELF", n2, -1, out, sizeof out, &status);
+                    check_eq(status, 0, "an authenticated server 400 ms ahead is accepted"); check(nn > 0 && contains(out, "clock stepped by +0."), "an error over 128 ms is stepped"); caldera_time_info st; sys_clock_info(&st); check(!(st.flags & CALDERA_TIME_SLEWING) && st.slew_us == 0, "a step leaves no slew behind");
+                    /* the refusals: nothing may change the clock */
+                    caldera_time_info before; sys_clock_info(&before);
+                    char *r1[] = { "ntp", "-s", "-k", "7", "-p", "12312", "10.0.2.2", 0 }; np = sys_spawn("/BIN/NTP.ELF", r1, tc); sys_wait(np, &status); check_eq(status, 1, "a reply signed with another key is refused");
+                    char *r2[] = { "ntp", "-s", "-k", "7", "-p", "12313", "10.0.2.2", 0 }; np = sys_spawn("/BIN/NTP.ELF", r2, tc); sys_wait(np, &status); check_eq(status, 1, "an unauthenticated reply to an authenticated request is refused (no downgrade)");
+                    char *r3[] = { "ntp", "-s", "-k", "7", "-p", "12314", "10.0.2.2", 0 }; np = sys_spawn("/BIN/NTP.ELF", r3, tc); sys_wait(np, &status); check_eq(status, 1, "a crypto-NAK is refused");
+                    char *r4[] = { "ntp", "-s", "-k", "7", "-p", "12315", "10.0.2.2", 0 }; np = sys_spawn("/BIN/NTP.ELF", r4, tc); sys_wait(np, &status); check_eq(status, 1, "a tampered reply (one bit changed after signing) is refused");
+                    char *r5[] = { "ntp", "-s", "-k", "7", "-p", "12316", "10.0.2.2", 0 }; np = sys_spawn("/BIN/NTP.ELF", r5, tc); sys_wait(np, &status); check_eq(status, 1, "a correctly signed reply to an earlier request (replay) is refused");
+                    char *r6[] = { "ntp", "-s", "-k", "99", "-p", "12310", "10.0.2.2", 0 }; np = sys_spawn("/BIN/NTP.ELF", r6, tc); sys_wait(np, &status); check_eq(status, 1, "a key id that is not in /ETC/NTP.KEYS is refused");
+                    char *r7[] = { "ntp", "-s", "-k", "8", "-p", "12310", "10.0.2.2", 0 }; np = sys_spawn("/BIN/NTP.ELF", r7, tc); sys_wait(np, &status); check_eq(status, 1, "an MD5 key is refused");
+                    char *r8[] = { "ntp", "-s", "-k", "12", "-p", "12310", "10.0.2.2", 0 }; np = sys_spawn("/BIN/NTP.ELF", r8, tc); sys_wait(np, &status); check_eq(status, 1, "a key shorter than 128 bits is refused");
+                    char *r9[] = { "ntp", "-s", "-p", "12317", "10.0.2.2", 0 }; np = sys_spawn("/BIN/NTP.ELF", r9, tc); sys_wait(np, &status); check_eq(status, 1, "a server that only answers authenticated requests gives nothing to a plain query");
+                    caldera_time_info after; sys_clock_info(&after); int64_t drift = ((int64_t)after.seconds * 1000000 + after.micros) - ((int64_t)before.seconds * 1000000 + before.micros);
+                    check(drift >= 0 && drift < 20000000, "the refused replies did not touch the clock");
+                    char *g1[] = { "ntp", "-k", "9", "-p", "12318", "10.0.2.2", 0 }; spawn_caps = tc; nn = run_capture("/BIN/NTP.ELF", g1, -1, out, sizeof out, &status); check(status == 0 && nn > 0 && contains(out, "(authenticated)"), "SHA-512 keys work");
+                    char *g2[] = { "ntp", "-k", "10", "-p", "12319", "10.0.2.2", 0 }; nn = run_capture("/BIN/NTP.ELF", g2, -1, out, sizeof out, &status); check(status == 0 && nn > 0 && contains(out, "(authenticated)"), "SHA-384 keys work");
+                    char *g3[] = { "ntp", "-k", "7", "-p", "12310", "10.0.2.2", 0 }; nn = run_capture("/BIN/NTP.ELF", g3, -1, out, sizeof out, &status); check(status == 0 && nn > 0, "without -s the clock is only read");
+                    char *g4[] = { "ntp", "-s", "-k", "7", "-p", "12310", "10.0.2.2", 0 }; np = sys_spawn("/BIN/NTP.ELF", g4, CALDERA_CAP_NET); sys_wait(np, &status); check_eq(status, 3, "ntp -s without the TIME right is refused"); }
+                  /* -- a leap second: 2026-12-31 23:59:50 UTC; the servers on ports 12320-12322 mirror our own clock so the faked date is not corrected away -- */
+                  { char *l0[] = { "date", "-s", "1798761590", 0 }; int64_t lp = sys_spawn("/BIN/DATE.ELF", l0, CALDERA_CAP_TIME); sys_wait(lp, &status); check_eq(status, 0, "set the clock to 2026-12-31 23:59:50 UTC");
+                    char *l1[] = { "ntp", "-s", "-p", "12320", "10.0.2.2", 0 }; spawn_caps = tc; int nn = run_capture("/BIN/NTP.ELF", l1, -1, out, sizeof out, &status);
+                    check(status == 0 && nn > 0 && contains(out, "announces a leap second, ignored"), "an UNAUTHENTICATED leap-second announcement is ignored");
+                    char *l2[] = { "date", "-v", 0 }; spawn_caps = 0; nn = run_capture("/BIN/DATE.ELF", l2, -1, out, sizeof out, &status); check(nn > 0 && !contains(out, "will be inserted") && contains(out, "tai-utc: 37 s"), "so no leap second is scheduled");
+                    char *l3[] = { "ntp", "-s", "-k", "7", "-p", "12321", "10.0.2.2", 0 }; spawn_caps = tc; nn = run_capture("/BIN/NTP.ELF", l3, -1, out, sizeof out, &status);
+                    check(status == 0 && nn > 0 && contains(out, "announces a leap second (insertion)"), "an authenticated announcement is accepted");
+                    spawn_caps = 0; nn = run_capture("/BIN/DATE.ELF", l2, -1, out, sizeof out, &status); check(nn > 0 && contains(out, "will be inserted at the next UTC midnight"), "and the insertion is scheduled");
+                    char *l4[] = { "ntp", "-s", "-k", "7", "-p", "12322", "10.0.2.2", 0 }; spawn_caps = tc; nn = run_capture("/BIN/NTP.ELF", l4, -1, out, sizeof out, &status); check_eq(status, 0, "an authenticated server without the announcement");
+                    spawn_caps = 0; nn = run_capture("/BIN/DATE.ELF", l2, -1, out, sizeof out, &status); check(nn > 0 && !contains(out, "will be inserted"), "cancels it");
+                    spawn_caps = tc; nn = run_capture("/BIN/NTP.ELF", l3, -1, out, sizeof out, &status); check_eq(status, 0, "the announcement comes back");
+                    /* now watch the second go by: 23:59:5x ... 00:00:0x. UTC must never run backwards, stand still during :60, and TAI must keep counting; TAI-UTC is 37 before and 38 after. */
+                    caldera_time_info first; sys_clock_info(&first); int64_t m0 = sys_time(), t_first = first.tai_us; int64_t last_utc = 0, last_tai = 0; int saw_leap = 0, bad_order = 0, bad_frozen = 0, bad_off = 0, saw38 = 0, saw37 = 0, samples = 0;
+                    for (int k = 0; k < 900; ++k) {
+                        caldera_time_info c; sys_clock_info(&c); int64_t utc = (int64_t)c.seconds * 1000000 + c.micros; ++samples;
+                        if (utc < last_utc) bad_order = 1; if (c.tai_us < last_tai) bad_order = 1; last_utc = utc; last_tai = c.tai_us;
+                        if (c.flags & CALDERA_TIME_LEAP_NOW) { ++saw_leap; if (!(c.seconds == 1798761599ull && c.micros == 999999)) bad_frozen = 1; }
+                        if (c.tai_minus_utc == 37) saw37 = 1; else if (c.tai_minus_utc == 38) saw38 = 1; else bad_off = 1;
+                        if (c.seconds >= 1798761600ull && c.tai_minus_utc != 38) bad_off = 1; if (c.seconds <= 1798761598ull && c.tai_minus_utc != 37) bad_off = 1;
+                        if (c.seconds >= 1798761606ull) break;
+                        sys_sleep(20);
+                    }
+                    caldera_time_info lastc; sys_clock_info(&lastc); int64_t m1 = sys_time();
+                    int64_t tai_elapsed = lastc.tai_us - t_first, mono_elapsed = (m1 - m0) * 1000;
+                    printf("init: leap second: samples=%d inside=%d tai elapsed=%d us mono elapsed=%d us last utc=%d\n", samples, saw_leap, (int)tai_elapsed, (int)mono_elapsed, (int)lastc.seconds);
+                    check(saw_leap >= 3, "the leap second was observed (the clock stood at 23:59:59.999999 and said so)"); check(!bad_frozen, "UTC stood still at 23:59:59.999999 during the leap second");
+                    check(!bad_order, "neither UTC nor TAI ever went backwards"); check(saw37 && saw38 && !bad_off, "TAI-UTC was 37 s before the leap second and 38 s after");
+                    check(tai_elapsed > mono_elapsed - 20000 && tai_elapsed < mono_elapsed + 20000, "TAI counted continuously through the leap second (a whole second would be 1000000 us off)");
+                    check(lastc.seconds >= 1798761606ull, "the clock reached 00:00:06 after the leap second");
+                    caldera_time_info lc; sys_clock_info(&lc); check(!(lc.flags & CALDERA_TIME_LEAP_INSERT), "once it has happened it is no longer pending");
+                    /* the displayed time of day around the leap second: set the clock to 23:59:58.9 again and read the formatted dates */
+                    char *l5[] = { "date", "-s", "1798761598", 0 }; lp = sys_spawn("/BIN/DATE.ELF", l5, CALDERA_CAP_TIME); sys_wait(lp, &status);
+                    int saw60 = 0, saw59 = 0; for (int k = 0; k < 400 && !saw60; ++k) { char *l6[] = { "date", "-u", 0 }; spawn_caps = 0; nn = run_capture("/BIN/DATE.ELF", l6, -1, out, sizeof out, &status); if (nn > 0 && contains(out, " 23:59:60 UTC")) saw60 = 1; if (nn > 0 && contains(out, " 23:59:59 UTC")) saw59 = 1; sys_sleep(30); }
+                    printf("init: date showed 23:59:59=%d 23:59:60=%d\n", saw59, saw60);
+                    char *l7[] = { "ntp", "-s", "-p", "12330", "10.0.2.2", 0 }; lp = sys_spawn("/BIN/NTP.ELF", l7, tc); sys_wait(lp, &status); check_eq(status, 0, "the clock is put back to the real time (a step)");
+                    { caldera_time_info fi; sys_clock_info(&fi); printf("init: final unix=%d\n", (int)fi.seconds); } }
+                  if (!fails) printf("init: time ok\n");
+              } }
             /* Tether, only when the test harness asks (it needs a peer outside the guest): see tools/test-tether.sh */
             { caldera_user_stat tst;
               if (sys_stat("/ETC/TETHERD.ON", &tst) == 0) {
@@ -736,7 +852,7 @@ int main(int argc, char **argv) {
       char *d4[] = { "date", "-s", "5", 0 }; dp = sys_spawn("/BIN/DATE.ELF", d4, CALDERA_CAP_TIME); sys_wait(dp, &status); check_eq(status, 3, "clock: 1970 is refused even with the right");
       check_eq(sys_clock_set(5000000000000LL, 1), CALDERA_E_INVAL, "clock: a program cannot claim the RTC as its source");
       check_eq(sys_clock_get((caldera_clock_info *)0x48000000ULL), CALDERA_E_FAULT, "clock: a kernel pointer is refused");
-      char *d5[] = { "date", 0 }; int n5 = run_capture("/BIN/DATE.ELF", d5, -1, out, sizeof out, &status); check(status == 0 && n5 > 30 && contains(out, "UTC (clock source: "), "date prints the time and its source");
+      char *d5[] = { "date", 0 }; int n5 = run_capture("/BIN/DATE.ELF", d5, -1, out, sizeof out, &status); check(status == 0 && n5 > 30 && contains(out, "clock source: "), "date prints the time and its source");
       if (!fails) printf("init: clock ok\n"); }
 
     /* --- poll: pipes, a running child, the console, timeouts, bad descriptors --- */

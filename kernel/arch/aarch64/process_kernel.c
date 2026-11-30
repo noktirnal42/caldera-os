@@ -243,6 +243,11 @@ static INT64 ops_clock(UINT32 op, UINT64 arg, void *buf) {
         ci->seconds = us > 0 ? (UINT64)(us / 1000000) : 0; ci->micros = us > 0 ? (UINT32)(us % 1000000) : 0; ci->source = (UINT32)caldera_wall_source();
         return 0;
     }
+    if (op == CALDERA_CLOCK_INFO) { caldera_wall_fill_info((struct caldera_time_info_s *)buf); return 0; }
+    if (op == CALDERA_CLOCK_ADJUST) { int r = caldera_wall_adjust_us((INT64)arg, (int)*(UINT32 *)buf); return r < 0 ? CALDERA_E_INVAL : r; }
+    if (op == CALDERA_CLOCK_SETZONE) return caldera_zone_load((const UINT8 *)buf, arg) == 0 ? 0 : CALDERA_E_INVAL;
+    if (op == CALDERA_CLOCK_LEAPNOTE) { caldera_wall_note_leap((int)arg); return 0; }
+    if (op == CALDERA_CLOCK_ZONEAT) { caldera_zone_query *q = buf; caldera_zone_at(q->unix_seconds, &q->utoff, &q->isdst, q->abbr); return 0; }
     return caldera_wall_set_us((INT64)arg, (int)*(UINT32 *)buf) ? 0 : CALDERA_E_INVAL;
 }
 static caldera_sys_ops OPS = { ops_console, ops_block, ops_wake, ops_yield, ops_exit, ops_spawn, 0, ops_wait, ops_now, ops_sleep, ops_kill, 0, caldera_rng_syscall, ops_bootslot, ops_clock };

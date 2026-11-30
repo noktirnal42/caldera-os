@@ -553,6 +553,40 @@ static INT64 syscall_inner(caldera_process *p, UINT64 nr, const UINT64 a[6], con
             UINT32 src = (UINT32)a[2];
             return ops->clock(CALDERA_CLOCK_SET, a[1], &src);
         }
+        if (a[0] == CALDERA_CLOCK_ADJUST) {
+            if (!(p->flags & CALDERA_CAP_TIME)) return CALDERA_E_PERM;
+            if (a[2] != 2 && a[2] != 3) return CALDERA_E_INVAL;
+            if ((INT64)a[1] > 86400LL * 1000000 * 365 * 100 || (INT64)a[1] < -86400LL * 1000000 * 365 * 100) return CALDERA_E_INVAL;       /* a century either way is already absurd; keeps the arithmetic safe */
+            UINT32 src = (UINT32)a[2];
+            return ops->clock(CALDERA_CLOCK_ADJUST, a[1], &src);
+        }
+        if (a[0] == CALDERA_CLOCK_INFO) {
+            if (!user_range(p, a[1], sizeof(caldera_time_info), 1)) return CALDERA_E_FAULT;
+            caldera_time_info ti = {0};
+            INT64 r = ops->clock(CALDERA_CLOCK_INFO, 0, &ti);
+            if (r < 0) return r;
+            return caldera_process_copy_out(p, a[1], &ti, sizeof ti) ? 0 : CALDERA_E_FAULT;
+        }
+        if (a[0] == CALDERA_CLOCK_SETZONE) {
+            if (!(p->flags & CALDERA_CAP_TIME)) return CALDERA_E_PERM;
+            static UINT8 zone_blob[CALDERA_ZONE_MAX];                                         /* syscalls run one at a time with IRQs masked, so one buffer is enough */
+            if (a[2] == 0 || a[2] > CALDERA_ZONE_MAX) return CALDERA_E_INVAL;
+            if (!caldera_process_copy_in(p, zone_blob, a[1], a[2])) return CALDERA_E_FAULT;
+            return ops->clock(CALDERA_CLOCK_SETZONE, a[2], zone_blob);
+        }
+        if (a[0] == CALDERA_CLOCK_LEAPNOTE) {
+            if (!(p->flags & CALDERA_CAP_TIME)) return CALDERA_E_PERM;
+            if (a[1] > 3) return CALDERA_E_INVAL;
+            return ops->clock(CALDERA_CLOCK_LEAPNOTE, a[1], 0);
+        }
+        if (a[0] == CALDERA_CLOCK_ZONEAT) {
+            caldera_zone_query q;
+            if (!caldera_process_copy_in(p, &q, a[1], sizeof q)) return CALDERA_E_FAULT;
+            if (!user_range(p, a[1], sizeof q, 1)) return CALDERA_E_FAULT;
+            INT64 r = ops->clock(CALDERA_CLOCK_ZONEAT, 0, &q);
+            if (r < 0) return r;
+            return caldera_process_copy_out(p, a[1], &q, sizeof q) ? 0 : CALDERA_E_FAULT;
+        }
         return CALDERA_E_INVAL;
     }
     case CALDERA_SYS_BOOTSLOT: {

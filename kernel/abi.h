@@ -41,7 +41,7 @@ enum {
     CALDERA_SYS_OPENPTY = 36,     /* (int32 fds[2]*) a pseudo-terminal pair: fds[0] is the master (the terminal emulator / remote side), fds[1] the slave (stdin/stdout of the program). Slave input has the console line discipline; Ctrl-C (0x03) written to the master interrupts the slave's foreground process. */
     CALDERA_SYS_SETFG = 37,       /* (slave_fd, pid) the process Ctrl-C on that terminal ends: a child of the caller, or 0 for none. */
     CALDERA_SYS_BOOTSLOT = 38,    /* (op, arg1, arg2) A/B kernel slots on the EFI System Partition; needs CALDERA_CAP_BOOT. op 0 STATUS (arg1: caldera_bootslot_status*), op 1 STAGE (arg1: path of a kernel file, arg2: trial boots 1-9): copy it into the inactive slot and put that slot on trial, op 2 CONFIRM: if this boot is a trial boot, make this kernel the active one. Returns 0/1 or a CALDERA_E_* error (E_NOSYS: no ESP access). */
-    CALDERA_SYS_CLOCK = 39,       /* (op, arg) op 0 GET (arg: caldera_clock_info*): the wall clock (UTC, microsecond resolution) and its source; op 1 SET (arg: unix microseconds; the source is CLOCK_NTP or CLOCK_MANUAL, passed in the third argument) needs CALDERA_CAP_TIME. E_INVAL for a time outside 2024-2100. */
+    CALDERA_SYS_CLOCK = 39,       /* (op, arg) op 0 GET (arg: caldera_clock_info*): the wall clock (UTC, microsecond resolution) and its source; op 1 SET (arg: unix microseconds; the source is CLOCK_NTP or CLOCK_MANUAL, passed in the third argument) needs CALDERA_CAP_TIME. E_INVAL for a time outside 2024-2100. Further ops (see caldera_time_info below): 2 ADJUST (arg: signed microseconds the clock is behind; third: source 2 or 3; needs CALDERA_CAP_TIME): small errors are slewed at up to 500 ppm, errors over 128 ms stepped; returns 1 slewing, 0 stepped. 3 INFO (arg: caldera_time_info*). 4 SETZONE (arg: a TZif file, third: its length; needs CAP_TIME): the time zone used for local time. 5 LEAPNOTE (arg: a leap indicator 0-3 from an AUTHENTICATED time server; needs CAP_TIME). 6 ZONEAT (arg: caldera_zone_query*): the zone rules at any instant. */
     CALDERA_SYS_KILL = 33         /* (pid) end a running child of the caller; wait() then reports it as killed. E_NOCHILD if it is not one, E_AGAIN if it is inside the kernel doing work that cannot be abandoned (try again) */
 };
 #define CALDERA_SLEEP_MAX_MS 3600000ull
@@ -86,6 +86,21 @@ typedef struct { int32_t fd; int16_t events, revents; } caldera_pollfd;   /* a n
 #define CALDERA_CLOCK_GET 0u
 #define CALDERA_CLOCK_SET 1u
 typedef struct { uint64_t seconds; uint32_t micros, source; } caldera_clock_info;   /* source: 0 never set, 1 RTC, 2 NTP, 3 manual */
+#define CALDERA_CLOCK_ADJUST 2u
+#define CALDERA_CLOCK_INFO 3u
+#define CALDERA_CLOCK_SETZONE 4u
+#define CALDERA_CLOCK_LEAPNOTE 5u
+#define CALDERA_CLOCK_ZONEAT 6u
+#define CALDERA_ZONE_MAX 16384u                       /* largest TZif file SETZONE takes */
+/* Everything about the time now: UTC (Unix, microsecond; during an inserted leap second it stands at xx:59:59.999999 and flags has TIME_LEAP_NOW), TAI (continuous,
+ * TAI-UTC seconds ahead of UTC), the correction still being slewed in, and the local time zone's offset, DST flag and abbreviation at this instant. */
+typedef struct { uint64_t seconds; uint32_t micros, source; int64_t tai_us; int32_t tai_minus_utc, utoff; uint32_t flags; int32_t isdst; int64_t slew_us; char abbr[8]; } caldera_time_info;
+#define CALDERA_TIME_LEAP_NOW 1u                      /* a leap second is being inserted: display :60 */
+#define CALDERA_TIME_LEAP_INSERT 2u                   /* an insertion is scheduled for the coming UTC midnight */
+#define CALDERA_TIME_LEAP_DELETE 4u                   /* a deletion is scheduled */
+#define CALDERA_TIME_SLEWING 8u
+#define CALDERA_TIME_LEAP_STALE 16u                   /* the built-in leap-second table is past its expiry: leap seconds after it are unknown unless announced */
+typedef struct { int64_t unix_seconds; int32_t utoff, isdst; char abbr[8]; } caldera_zone_query;
 #define CALDERA_BOOT_STATUS 0u
 #define CALDERA_BOOT_STAGE 1u
 #define CALDERA_BOOT_CONFIRM 2u

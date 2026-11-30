@@ -51,10 +51,15 @@ static INT64 f_kill(caldera_process *parent, UINT64 pid) { (void)parent; return 
 static UINT64 pclock; static int psleeps, pbreak_after = -1;
 static UINT64 p_now(void) { return pclock; }
 static int p_sleep(UINT64 ms) { pclock += ms; ++psleeps; if (pbreak_after >= 0 && psleeps >= pbreak_after) return 0; return 1; }
-static UINT64 ck_set_arg; static UINT32 ck_set_src; static int ck_calls, ck_reject;
+static UINT64 ck_set_arg; static UINT32 ck_set_src; static int ck_calls, ck_reject, ck_leap = -1; static INT64 ck_adjust_arg, ck_adjust_ret; static UINT64 ck_zone_len; static UINT8 ck_zone_head[8], ck_zone_tail[8];
 static INT64 f_clock(UINT32 op, UINT64 arg, void *buf) {
     ++ck_calls;
     if (op == CALDERA_CLOCK_GET) { caldera_clock_info *c = buf; c->seconds = 1796049432ull; c->micros = 250000; c->source = 1; return 0; }
+    if (op == CALDERA_CLOCK_INFO) { caldera_time_info *t = buf; t->seconds = 77; t->micros = 5; t->source = 2; t->tai_us = 114000000LL; t->tai_minus_utc = 37; t->utoff = -18000; t->flags = 9; t->isdst = 0; t->slew_us = -123; memcpy(t->abbr, "EST", 4); return 0; }
+    if (op == CALDERA_CLOCK_SETZONE) { ck_zone_len = arg; memcpy(ck_zone_head, buf, arg < 8 ? arg : 8); memcpy(ck_zone_tail, (const UINT8 *)buf + arg - 8, 8); return ck_reject ? CALDERA_E_INVAL : 0; }
+    if (op == CALDERA_CLOCK_LEAPNOTE) { ck_leap = (int)arg; return 0; }
+    if (op == CALDERA_CLOCK_ZONEAT) { caldera_zone_query *q = buf; q->utoff = (int32_t)(q->unix_seconds % 1000); q->isdst = 1; memcpy(q->abbr, "TST", 4); return 0; }
+    if (op == CALDERA_CLOCK_ADJUST) { ck_adjust_arg = (INT64)arg; ck_set_src = *(UINT32 *)buf; return ck_adjust_ret; }
     ck_set_arg = arg; ck_set_src = *(UINT32 *)buf; return ck_reject ? CALDERA_E_INVAL : 0;
 }
 static int bs_calls; static UINT32 bs_op; static char bs_path[CALDERA_PATH_MAX]; static UINT64 bs_arg; static INT64 bs_ret;
@@ -254,6 +259,40 @@ static void test_syscalls(void) {
         g[2] = 0; assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == CALDERA_E_INVAL);
         g[2] = 3; ck_reject = 1; assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == CALDERA_E_INVAL); ck_reject = 0;           /* the kernel's plausibility check */
         g[0] = 9; assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == CALDERA_E_INVAL);
+        /* ADJUST: slew or step; needs the TIME right and a program-claimable source, and refuses absurd corrections before the kernel is asked */
+        p->flags = saved & ~CALDERA_CAP_TIME; g[0] = CALDERA_CLOCK_ADJUST; g[1] = (UINT64)(INT64)-5000; g[2] = 2; calls = ck_calls;
+        assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == CALDERA_E_PERM && ck_calls == calls);
+        p->flags = saved | CALDERA_CAP_TIME; ck_adjust_ret = 1;
+        assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == 1 && ck_adjust_arg == -5000 && ck_set_src == 2);                 /* the sign survives; the kernel's answer (1: slewing) is passed back */
+        ck_adjust_ret = 0; g[2] = 3; assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == 0 && ck_set_src == 3);               /* 0: stepped */
+        ck_adjust_ret = CALDERA_E_INVAL; assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == CALDERA_E_INVAL);                /* refused by the kernel */
+        calls = ck_calls; g[2] = 1; assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == CALDERA_E_INVAL && ck_calls == calls);   /* not "RTC" */
+        g[2] = 2; g[1] = (UINT64)(86400LL * 1000000 * 365 * 101); assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == CALDERA_E_INVAL && ck_calls == calls);   /* a century and a year */
+        g[1] = (UINT64)(-(86400LL * 1000000 * 365 * 101)); assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == CALDERA_E_INVAL && ck_calls == calls);
+        /* INFO: anyone may read it */
+        p->flags = saved & ~CALDERA_CAP_TIME; g[0] = CALDERA_CLOCK_INFO; g[1] = ua;
+        assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == 0); caldera_time_info ti; assert(caldera_process_copy_in(p, &ti, ua, sizeof ti) && ti.seconds == 77 && ti.micros == 5 && ti.source == 2 && ti.tai_us == 114000000LL && ti.tai_minus_utc == 37 && ti.utoff == -18000 && ti.flags == 9 && ti.slew_us == -123 && !strcmp(ti.abbr, "EST"));
+        g[1] = 0x48000000ULL; calls = ck_calls; assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == CALDERA_E_FAULT && ck_calls == calls);
+        /* SETZONE: needs the right, 1..16384 bytes, readable memory; the kernel sees an exact copy */
+        { UINT8 blob[300]; for (unsigned i = 0; i < sizeof blob; ++i) blob[i] = (UINT8)(i * 7 + 1); assert(caldera_process_copy_out(p, ua, blob, sizeof blob));
+          g[0] = CALDERA_CLOCK_SETZONE; g[1] = ua; g[2] = sizeof blob; calls = ck_calls;
+          assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == CALDERA_E_PERM && ck_calls == calls);
+          p->flags = saved | CALDERA_CAP_TIME;
+          assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == 0 && ck_zone_len == sizeof blob && !memcmp(ck_zone_head, blob, 8) && !memcmp(ck_zone_tail, blob + sizeof blob - 8, 8));
+          g[2] = 0; calls = ck_calls; assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == CALDERA_E_INVAL && ck_calls == calls);
+          g[2] = CALDERA_ZONE_MAX + 1; assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == CALDERA_E_INVAL && ck_calls == calls);
+          g[2] = 64; g[1] = 0x48000000ULL; assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == CALDERA_E_FAULT && ck_calls == calls);                  /* the file must be fully readable */
+          g[1] = CALDERA_USER_TOP - 32; g[2] = 64; assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == CALDERA_E_FAULT && ck_calls == calls);           /* ...also at its far end */
+          g[1] = ua; g[2] = sizeof blob; ck_reject = 1; assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == CALDERA_E_INVAL); ck_reject = 0; }          /* the kernel refused the file */
+        /* LEAPNOTE */
+        g[0] = CALDERA_CLOCK_LEAPNOTE; g[1] = 1; p->flags = saved & ~CALDERA_CAP_TIME; calls = ck_calls; assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == CALDERA_E_PERM && ck_calls == calls);
+        p->flags = saved | CALDERA_CAP_TIME; for (UINT64 li = 0; li <= 3; ++li) { g[1] = li; ck_leap = -1; assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == 0 && ck_leap == (int)li); }
+        g[1] = 4; calls = ck_calls; assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == CALDERA_E_INVAL && ck_calls == calls);
+        /* ZONEAT: anyone; the query is read and the answer written back */
+        p->flags = saved & ~CALDERA_CAP_TIME; { caldera_zone_query q = { 123456789, 0, 0, "" }; assert(caldera_process_copy_out(p, ua, &q, sizeof q)); g[0] = CALDERA_CLOCK_ZONEAT; g[1] = ua;
+          assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == 0 && caldera_process_copy_in(p, &q, ua, sizeof q) && q.utoff == 789 && q.isdst == 1 && !strcmp(q.abbr, "TST"));
+          g[1] = 0x48000000ULL; calls = ck_calls; assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == CALDERA_E_FAULT && ck_calls == calls); }
+        p->flags = saved | CALDERA_CAP_TIME;
         caldera_sys_ops nc = OPS; nc.clock = 0; g[0] = CALDERA_CLOCK_GET; g[1] = ua; assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &nc) == CALDERA_E_NOSYS);
         p->flags = saved;
     }
