@@ -694,6 +694,7 @@ static void test_sockets(void) {
 }
 
 int main(void) {
+    (void)spawned_arg;                                   /* recorded by the fake spawn for debugging; newer clang flags a set-but-unused global */
     mem = aligned_alloc(4096, REGION_PAGES * 4096);
     assert(mem);
     UINT64 base = addr(mem);
