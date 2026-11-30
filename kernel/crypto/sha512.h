@@ -10,5 +10,8 @@ typedef struct { uint64_t h[8]; uint64_t total; uint8_t block[CALDERA_SHA512_BLO
 void caldera_sha512_init(caldera_sha512_ctx *c);
 void caldera_sha512_update(caldera_sha512_ctx *c, const void *data, size_t length);
 void caldera_sha512_final(caldera_sha512_ctx *c, uint8_t out[CALDERA_SHA512_BYTES]);
+/* SHA-384: the same engine with its own initial values; the digest is the first 48 bytes. Use caldera_sha512_update/final on a ctx from init384 (final writes 64 bytes: pass a 64-byte buffer and use the first 48). */
+void caldera_sha384_init(caldera_sha512_ctx *c);
+void caldera_sha384(const void *data, size_t length, uint8_t out[48]);
 void caldera_sha512(const void *data, size_t length, uint8_t out[CALDERA_SHA512_BYTES]);
 #endif

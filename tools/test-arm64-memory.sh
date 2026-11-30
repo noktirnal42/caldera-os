@@ -140,6 +140,9 @@ clang -std=c11 -Wall -Wextra -Werror $SAN tests/tether_test.c kernel/tether.c ke
 TETHER_FUZZ_ITERS="${TETHER_FUZZ_ITERS:-2000}" build/tests/tether_test > build/tests/tether.out
 grep -v "^kat" build/tests/tether.out
 python3 -I tools/tether_check_kat.py build/tests/tether.out
+python3 -I tools/gen_crypto_vectors.py build/tests/crypto-vectors.txt
+clang -std=c11 -Wall -Wextra -Werror $SAN tests/ecdsa_test.c kernel/crypto/ecdsa.c kernel/crypto/bignum.c kernel/crypto/sha256.c kernel/crypto/sha512.c -o build/tests/ecdsa_test
+build/tests/ecdsa_test build/tests/crypto-vectors.txt
 clang -std=c11 -Wall -Wextra -Werror tests/gfx_test.c kernel/gfx/gfx.c kernel/gfx/desktop.c kernel/gfx/wallpaper.c -o build/tests/gfx_test
 build/tests/gfx_test
 clang -std=c11 -Wall -Wextra -Werror tests/hkdf_test.c kernel/crypto/hkdf.c kernel/crypto/sha256.c -o build/tests/hkdf_test
