@@ -3,7 +3,7 @@
 
   make-update.py genkey SEEDFILE          create a new Ed25519 signing key (hex seed, mode 600); prints the public key to install as /ETC/UPDATE.KEY
   make-update.py pubkey SEEDFILE          print the public key (64 hex digits)
-  make-update.py build OUTDIR VERSION SERIAL CHANNEL --key SEEDFILE [--replace GUESTPATH=HOSTFILE]... [--negative-tests --other-key SEEDFILE2]
+  make-update.py build OUTDIR VERSION SERIAL CHANNEL --key SEEDFILE [--replace GUESTPATH=HOSTFILE]... [--trust PUBHEX]... [--revoke PUBHEX]... [--negative-tests --other-key SEEDFILE2]
 
 OUTDIR/manifest.txt          the signed manifest (docs/UPDATES.md); OUTDIR/files/<guestpath> every file in it
 With --negative-tests it also writes manifest-bad.txt (valid signature, wrong digest for the first file), manifest-forged.txt (signed with the
@@ -24,12 +24,14 @@ def main(argv):
     if argv[1] == "pubkey": print(pub(load(argv[2]))); return 0
     if argv[1] != "build" or len(argv) < 7: print(__doc__); return 2
     out, version, serial, channel = argv[2], argv[3], int(argv[4]), argv[5]
-    items = []; key = other = None; negative = False
+    items = []; key = other = None; negative = False; trusts = []; revokes = []
     i = 6
     while i < len(argv):
         if argv[i] == "--replace": g, h = argv[i + 1].split("=", 1); items.append((g, open(h, "rb").read())); i += 2
         elif argv[i] == "--key": key = load(argv[i + 1]); i += 2
         elif argv[i] == "--other-key": other = load(argv[i + 1]); i += 2
+        elif argv[i] == "--trust": trusts.append(argv[i + 1]); i += 2
+        elif argv[i] == "--revoke": revokes.append(argv[i + 1]); i += 2
         elif argv[i] == "--negative-tests": negative = True; i += 1
         else: print("bad option", argv[i]); return 2
     if key is None: print("--key is required"); return 2
@@ -37,6 +39,7 @@ def main(argv):
     os.makedirs(out, exist_ok=True)
     def body(break_first):
         lines = ["caldera-manifest 1", f"channel {channel}", f"serial {serial}", f"version {version}"]
+        lines += [f"trust {k}" for k in trusts] + [f"revoke {k}" for k in revokes]
         for n, (g, data) in enumerate(items):
             digest = hashlib.sha256(data).hexdigest()
             if break_first and n == 0: digest = ("0" if digest[0] != "0" else "1") + digest[1:]

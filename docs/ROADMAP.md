@@ -32,6 +32,7 @@ Everything below runs only on QEMU's ARM64 `virt` machine today. Nothing has run
 |---|---|---|
 | virtio-net, ARP, IPv4, ICMP, UDP, DHCP, DNS (A), TCP | Done | verified against QEMU's DHCP/DNS and the host's TCP/UDP; no fragmentation, no congestion control |
 | HTTP/1.1 client (plain HTTP) | Done | kernel parser plus a user program `fetch` (GET, chunked, -o file);  Content-Length, chunked, read-until-close; no redirects, compression, keep-alive or TLS; verified against a real Python server |
+| Update key rotation and revocation | Done (QEMU only) | `docs/UPDATES.md`; no root-of-roots or threshold signing |
 | Random numbers (`getrandom`, virtio-rng seed, never a weak fallback) | Done (QEMU only) | `docs/RANDOM.md`; no reseeding, no real-hardware RNG yet |
 | TLS 1.3, certificate validation, trust store | Not started | needed for almost everything on today's internet |
 | IPv6, mDNS/DNS-SD, NTP, DHCPv6, firewall, routing table | Not started | |

@@ -31,6 +31,15 @@ static int run_capture(const char *path, char *const argv[], int in_fd, char *ou
     return sys_wait(pid, status) == 0 ? n : -1;
 }
 
+static int64_t update_with(const char *manifest) {          /* point the updater at another manifest on the test server, run `update apply`, return its status */
+    char cfg[160]; size_t cl = 0; const char *pre = "server=http://10.0.2.2:18083\nmanifest=", *post = "\nauto=check\n";
+    memcpy(cfg, pre, strlen(pre)); cl = strlen(pre); memcpy(cfg + cl, manifest, strlen(manifest)); cl += strlen(manifest); memcpy(cfg + cl, post, strlen(post) + 1); cl += strlen(post);
+    int64_t f = sys_open("/ETC/UPDATE.CFG", CALDERA_O_WRONLY | CALDERA_O_CREAT | CALDERA_O_TRUNC); if (f >= 0) { write_all((int)f, cfg, cl); sys_close((int)f); }
+    char *ua[] = { "update", "apply", 0 }; int64_t st = -1;
+    int64_t up = sys_spawn("/BIN/UPDATE.ELF", ua, CALDERA_CAP_NET | CALDERA_CAP_SPAWN); if (up > 0) sys_wait(up, &st);
+    return st;
+}
+static uint64_t key_file_size(void) { caldera_user_stat k; return sys_stat("/ETC/UPDATE.KEY", &k) == 0 ? k.size : 0; }
 static char out[40000];
 static int contains(const char *hay, const char *needle) { size_t n = strlen(needle); for (size_t i = 0; hay[i]; ++i) if (!strncmp(hay + i, needle, n)) return 1; return 0; }
 
@@ -615,6 +624,20 @@ int main(int argc, char **argv) {
             check(sys_stat("/ETC/NEWFILE.TXT", &ust) == 0, "automatic apply installed the update");
             up = sys_spawn("/BIN/UPDATE.ELF", u_st, ucaps); sys_wait(up, &status);
             (void)tmp;
+            /* key rotation and revocation (docs/UPDATES.md): A is the installed key; B and C are the successors */
+            check_eq(key_file_size(), 65, "one trusted key before rotation");
+            check_eq(update_with("manifest-rot1.txt"), 0, "a manifest signed by A that also trusts B is applied");
+            check_eq(key_file_size(), 130, "the key file now lists A and B");
+            check_eq(update_with("manifest-rot2.txt"), 0, "B (signing) revokes A");
+            check_eq(key_file_size(), 138, "the key file lists B and the revoked A");
+            check_eq(update_with("manifest-rot3.txt"), 1, "a manifest signed by the revoked key A is refused");
+            check_eq(update_with("manifest-rot4.txt"), 1, "revoking the last trusted key is refused (no lock-out)");
+            check_eq(update_with("manifest-rot5.txt"), 1, "trusting a revoked key again is refused");
+            check_eq(key_file_size(), 138, "refused key changes left the key file untouched");
+            check_eq(update_with("manifest-rot6.txt"), 0, "B hands over to C in one step (trust C, revoke B)");
+            check_eq(key_file_size(), 211, "the key file lists C and the revoked A and B");
+            check_eq(update_with("manifest-rot7.txt"), 1, "a manifest signed by the now-revoked B is refused");
+            check_eq(update_with("manifest-rot8.txt"), 0, "a manifest signed by C is accepted");
             if (!fails) printf("init: update ok\n");
         }
     }
@@ -630,12 +653,12 @@ int main(int argc, char **argv) {
       int64_t t0 = sys_time(); pf[1].fd = -1;
       check_eq(sys_poll(pf, 2, 120), 0, "poll: a timeout returns 0");
       int64_t el = sys_time() - t0; check(el >= 100 && el < 1500, "poll: the timeout lasted about 120 ms");
-      char *echo_poll[] = { "echo", "polled", 0 };
-      int64_t ppid = spawn_io("/BIN/ECHO.ELF", echo_poll, -1, pp[1]);                   /* a child writes while we wait */
+      char *echo_poll[] = { "seq", "3", 0 };
+      int64_t ppid = spawn_io("/BIN/SEQ.ELF", echo_poll, -1, pp[1]);                   /* a child writes while we wait */
       sys_close(pp[1]); pf[0].revents = 0;
       check_eq(sys_poll(pf, 1, 10000), 1, "poll: wakes when a child writes");
       check(pf[0].revents & CALDERA_POLLIN, "poll: POLLIN after the child wrote");
-      char pb[16]; int64_t pn = sys_read(pp[0], pb, sizeof pb); check(pn == 7 && !memcmp(pb, "polled\n", 7), "poll: the data is there");
+      char pb[16]; int64_t pn = sys_read(pp[0], pb, sizeof pb); check(pn == 6 && !memcmp(pb, "1\n2\n3\n", 6), "poll: the data is there");
       sys_wait(ppid, &status);
       pf[0].revents = 0; check_eq(sys_poll(pf, 1, 1000), 1, "poll: end of stream is readable");
       check(pf[0].revents == (CALDERA_POLLIN | CALDERA_POLLHUP), "poll: POLLHUP when every writer has gone");
@@ -659,10 +682,10 @@ int main(int argc, char **argv) {
       sys_dup2(12, 0); sys_dup2(13, 1); sys_dup2(14, 2); sys_close(12); sys_close(13); sys_close(14); sys_close(pty[1]);
       check(shpid > 0, "spawn a shell on a pty");
       check(PTY_WAIT("caldera$ ", 5000), "the shell prompts on the pty");
-      sys_write(pty[0], "echo viapty\r", 12);
-      check(PTY_WAIT("viapty\r\ncaldera$ ", 5000), "a command typed on the master runs and its output comes back (CR LF, new prompt)");
-      if (!contains(acc, "viapty\r\ncaldera$ ")) { printf("init: pty debug: ["); for (int q = 0; q < alen; ++q) printf(acc[q] == 13 ? "\\r" : acc[q] == 10 ? "\\n" : "%c", acc[q]); printf("]\n"); }
-      check(contains(acc, "echo viapty"), "the line discipline echoes what is typed");
+      sys_write(pty[0], "seq 2\r", 6);
+      check(PTY_WAIT("1\r\n2\r\ncaldera$ ", 5000), "a command typed on the master runs and its output comes back (CR LF, new prompt)");
+      if (!contains(acc, "1\r\n2\r\ncaldera$ ")) { printf("init: pty debug: ["); for (int q = 0; q < alen; ++q) printf(acc[q] == 13 ? "\\r" : acc[q] == 10 ? "\\n" : "%c", acc[q]); printf("]\n"); }
+      check(contains(acc, "seq 2"), "the line discipline echoes what is typed");
       alen = 0; acc[0] = 0;
       sys_write(pty[0], "sleep 30\r", 9);
       sys_sleep(400);
@@ -672,8 +695,8 @@ int main(int argc, char **argv) {
       check(PTY_WAIT("caldera$ ", 5000), "the shell is back at its prompt after Ctrl-C");
       int64_t took = sys_time() - c0; check(took < 5000, "Ctrl-C ended a 30 s sleep within a few seconds");
       alen = 0; acc[0] = 0;
-      sys_write(pty[0], "echo alive\r", 11);
-      check(PTY_WAIT("alive\r\ncaldera$ ", 5000), "the shell survived Ctrl-C and still runs commands");
+      sys_write(pty[0], "seq 1\r", 6);
+      check(PTY_WAIT("1\r\ncaldera$ ", 5000), "the shell survived Ctrl-C and still runs commands");
       sys_write(pty[0], "exit\r", 5);
       check_eq(sys_wait(shpid, &status), 0, "the shell exits on request");
       check_eq(status, 0, "its exit status");

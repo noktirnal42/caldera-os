@@ -1,6 +1,7 @@
 #include "libc.h"
 #include "crypto/sha256.h"
 #include "update_manifest.h"
+#include "update_trust.h"
 #include "crypto/ed25519.h"
 /* update check | apply | status | rollback | auto [-q]       (see docs/UPDATES.md)
  * If /ETC/UPDATE.KEY (64 hex digits: the vendor's Ed25519 public key) exists, every manifest MUST carry a valid `sig` line over the text above it; an unsigned or wrongly signed manifest is rejected before anything is downloaded. Without the key file the client runs unauthenticated and says so.
@@ -17,6 +18,7 @@
 #define INDEX "/UPDATE/OLD/INDEX"
 
 static int quiet;
+static caldera_trust T; static int have_trust;
 static char server[160], manifest_name[40] = "manifest.txt", channel[16];
 static caldera_manifest M;
 static char textbuf[CALDERA_MANIFEST_MAX_BYTES + 1];
@@ -164,19 +166,34 @@ static int get_manifest(void) {
     if (n <= 0) { eprintf("update: the manifest is empty or unreadable\n"); return -1; }
     int r = caldera_manifest_parse(textbuf, (size_t)n, &M);
     if (r != MANIFEST_OK) { eprintf("update: bad manifest: %s\n", caldera_manifest_error(r)); return -1; }
-    {   /* authenticity: with a trust key installed, an unsigned or badly signed manifest is refused */
-        static char keytext[96]; uint8_t pub[32]; int64_t kn = read_all(KEYFILE, keytext, sizeof keytext);
+    {   /* authenticity: with a key file installed, the manifest must be signed by a trusted, non-revoked key */
+        static char keytext[1400]; int64_t kn = read_all(KEYFILE, keytext, sizeof keytext - 1);
+        have_trust = 0;
         if (kn >= 0) {
-            size_t kl = (size_t)kn; while (kl && (keytext[kl - 1] == '\n' || keytext[kl - 1] == '\r' || keytext[kl - 1] == ' ')) --kl;
-            int good = kl == 64;
-            for (size_t i = 0; good && i < 32; ++i) { int hi = keytext[2 * i], lo = keytext[2 * i + 1]; hi = hi <= '9' ? hi - '0' : (hi | 32) - 'a' + 10; lo = lo <= '9' ? lo - '0' : (lo | 32) - 'a' + 10; if (hi < 0 || hi > 15 || lo < 0 || lo > 15) good = 0; pub[i] = (uint8_t)(hi * 16 + lo); }
-            if (!good) { eprintf("update: %s is not 64 hexadecimal digits\n", KEYFILE); return -1; }
+            int tr = caldera_trust_parse(keytext, (size_t)kn, &T);
+            if (tr != TRUST_OK) { eprintf("update: %s is unusable: %s\n", KEYFILE, caldera_trust_error(tr)); return -1; }
+            have_trust = 1;
             if (!M.has_signature) { eprintf("update: the manifest is not signed, and this system requires signed updates (%s exists)\n", KEYFILE); return -1; }
-            if (!caldera_ed25519_verify(M.signature, textbuf, M.signed_length, pub)) { eprintf("update: the manifest signature does not verify against %s: refusing it\n", KEYFILE); return -1; }
+            if (!caldera_trust_verify(&T, textbuf, M.signed_length, M.signature, 0)) { eprintf("update: the manifest signature does not verify against any trusted key in %s: refusing it\n", KEYFILE); return -1; }
             SAY("update: manifest signature verified\n");
         } else if (!quiet) eprintf("update: warning: no %s, so manifests are not authenticated\n", KEYFILE);
+        if ((M.ntrust || M.nrevoke) && !have_trust) { eprintf("update: the manifest changes trusted keys but this system has no %s: refusing it\n", KEYFILE); return -1; }
     }
     if (channel[0] && strcmp(channel, M.channel)) { eprintf("update: the manifest is for channel '%s', this system follows '%s'\n", M.channel, channel); return -1; }
+    return 0;
+}
+
+/* Apply the verified manifest's key changes and save the key file (before any file is installed). Returns 0, or -1 with nothing changed. */
+static int apply_key_changes(void) {
+    if (!M.ntrust && !M.nrevoke) return 0;
+    caldera_trust next = T;
+    int r = caldera_trust_apply(&next, &M);
+    if (r != TRUST_OK) { eprintf("update: refusing the key changes in this manifest: %s\n", caldera_trust_error(r)); return -1; }
+    static char out[1400];
+    size_t n = caldera_trust_serialize(&next, out, sizeof out);
+    if (!n || write_file(KEYFILE, out, n) != 0) { eprintf("update: cannot save %s; nothing was changed\n", KEYFILE); return -1; }
+    T = next;
+    SAY("update: trusted keys changed: %d trusted, %d revoked\n", (int)T.n_active, (int)T.n_revoked);
     return 0;
 }
 
@@ -187,7 +204,9 @@ static int cmd_check(int apply) {
     if (M.serial < have) { eprintf("update: the server offers serial %d but %d is installed: refusing to go back\n", (int)M.serial, (int)have); return 1; }
     unsigned changed[CALDERA_MANIFEST_MAX_FILES], nchanged = 0;
     for (unsigned i = 0; i < M.count; ++i) if (!matches(&M.files[i])) changed[nchanged++] = i;
-    if (nchanged == 0) { if (M.serial > have) save_serial(M.serial); SAY("update: up to date (version %s, serial %d)\n", M.version, (int)M.serial); return 0; }
+    int key_changes = (M.ntrust || M.nrevoke) && (M.serial > have);
+    if (key_changes && !apply) { SAY("update: version %s (serial %d) changes the trusted update keys: run 'update apply'\n", M.version, (int)M.serial); return 10; }
+    if (nchanged == 0) { if (key_changes && apply_key_changes() != 0) return 1; if (M.serial > have) save_serial(M.serial); SAY("update: up to date (version %s, serial %d)\n", M.version, (int)M.serial); return 0; }
     SAY("update: version %s (serial %d) is available: %d file(s) differ\n", M.version, (int)M.serial, (int)nchanged);
     for (unsigned k = 0; k < nchanged; ++k) SAY("  %s (%d bytes)\n", M.files[changed[k]].path, (int)M.files[changed[k]].size);
     if (!apply) return 10;
@@ -203,6 +222,7 @@ static int cmd_check(int apply) {
         if (sz != f->size || !caldera_digest_equal(d, f->sha256, 32)) { eprintf("update: %s does not match the manifest (size or SHA-256); nothing was changed\n", f->path); clean_stage(); return 1; }
         SAY("  downloaded and verified %s\n", f->path);
     }
+    if (key_changes && apply_key_changes() != 0) { clean_stage(); return 1; }
     /* 2. journal, back up, swap, verify; any failure restores */
     if (write_file(JOURNAL, "applying\n", 9) != 0) { eprintf("update: cannot write the journal\n"); clean_stage(); return 1; }
     static char idx[4096]; size_t il = 0;

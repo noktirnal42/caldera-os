@@ -56,6 +56,8 @@ print("sha256 agrees with Python hashlib on", sum(1 for l in open("build/tests/s
 PY
 clang -std=c11 -Wall -Wextra -Werror tests/manifest_test.c kernel/update_manifest.c -o build/tests/manifest_test
 build/tests/manifest_test
+clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g -O1 -I kernel tests/trust_test.c kernel/update_trust.c kernel/crypto/ed25519.c kernel/crypto/sha512.c -o build/tests/trust_test
+build/tests/trust_test
 clang -std=c11 -Wall -Wextra -Werror tests/chacha_test.c kernel/crypto/chacha20poly1305.c -o build/tests/chacha_test
 build/tests/chacha_test > build/tests/chacha.out
 tail -1 build/tests/chacha.out

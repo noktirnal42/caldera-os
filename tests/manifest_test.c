@@ -53,6 +53,15 @@ int main(void) {
         if (rand() % 5 == 0) len = (size_t)(rand() % (int)gl);
         (void)caldera_manifest_parse(t, len, &m);
     }
+    /* key changes: trust/revoke lines, counted, strictly parsed, covered by the signature (they come before it) */
+    { const char *hd = "caldera-manifest 1\nchannel s\nserial 1\nversion 1\n";
+      char b[1500]; snprintf(b, sizeof b, "%strust " H64 "\nrevoke " H64 "\nrevoke " H64 "\nsig %0128x\n", hd, 0xab);
+      assert(caldera_manifest_parse(b, strlen(b), &m) == MANIFEST_OK && m.ntrust == 1 && m.nrevoke == 2 && m.has_signature && m.trust[0][0] == 0x01 && m.signed_length == strlen(hd) + 6 + 64 + 1 + 2 * (7 + 64 + 1));
+      snprintf(b, sizeof b, "%strust abcd\n", hd); assert(parse(b) == MANIFEST_E_HEX);
+      snprintf(b, sizeof b, "%strust\n", hd); assert(parse(b) == MANIFEST_E_SYNTAX);
+      snprintf(b, sizeof b, "%strusted " H64 "\n", hd); assert(parse(b) == MANIFEST_E_SYNTAX);
+      b[0] = 0; strcat(b, hd); for (int i = 0; i < 4; ++i) strcat(b, "trust " H64 "\n"); assert(parse(b) == MANIFEST_OK); strcat(b, "trust " H64 "\n"); assert(parse(b) == MANIFEST_E_TOO_MANY);
+      b[0] = 0; strcat(b, hd); for (int i = 0; i < 4; ++i) strcat(b, "revoke " H64 "\n"); assert(parse(b) == MANIFEST_OK); strcat(b, "revoke " H64 "\n"); assert(parse(b) == MANIFEST_E_TOO_MANY); }
     puts("manifest tests passed");
     return 0;
 }

@@ -68,6 +68,16 @@ void caldera_desktop_draw(const caldera_surface *s, const caldera_desktop_conten
         if (i == 0) caldera_gfx_fill(s, x - 4 * sc, bar - 2 * sc, tw + 8 * sc, 2 * sc, CAL_EMBER);
         x += tw + 16 * sc;
     }
+    {   /* status cluster after the moodboard: network and sound glyphs, drawn from rings and rectangles */
+        int tw0 = c && c->status ? caldera_gfx_text_width(c->status, (unsigned)sc, 1) : 0;
+        int wx = w - tw0 - 14 * sc - 40 * sc, wy = bar / 2 + 4 * sc;
+        for (int k = 1; k <= 3; ++k) caldera_gfx_ring(s, wx, wy, 2 * k * sc + sc, 2 * k * sc + 2 * sc, 225, 315, CAL_ASH);
+        caldera_gfx_disc(s, wx, wy, sc, CAL_ASH);
+        int sx = wx + 16 * sc, sy = bar / 2;
+        caldera_gfx_fill(s, sx, sy - 2 * sc, 3 * sc, 4 * sc, CAL_ASH);
+        for (int i = 0; i < 3 * sc; ++i) caldera_gfx_fill(s, sx + 3 * sc + i, sy - 2 * sc - i, 1, 4 * sc + 2 * i, CAL_ASH);
+        caldera_gfx_ring(s, sx + 4 * sc, sy, 3 * sc, 3 * sc + sc, 135, 225, CAL_ASH);
+    }
     if (c && c->status) { int tw = caldera_gfx_text_width(c->status, (unsigned)sc, 1); caldera_gfx_text(s, w - tw - 14 * sc, (bar - 7 * sc) / 2, c->status, (unsigned)sc, 1, CAL_ASH); }
 
     /* windows */

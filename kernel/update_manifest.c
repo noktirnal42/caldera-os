@@ -92,6 +92,8 @@ int caldera_manifest_parse(const char *text, size_t length, caldera_manifest *m)
             for (unsigned i = 0; i < m->count; ++i) { const char *x = m->files[i].path, *y = f->path; size_t k = 0; while (x[k] && x[k] == y[k]) ++k; if (!x[k] && !y[k]) return MANIFEST_E_DUPLICATE; }
             ++m->count;
         }
+        else if (sp == 5 && starts(key, "trust")) { if (m->ntrust >= CALDERA_MANIFEST_MAX_KEYS) return MANIFEST_E_TOO_MANY; if (!parse_hex(val, vn, m->trust[m->ntrust], 32)) return MANIFEST_E_HEX; ++m->ntrust; }
+        else if (sp == 6 && starts(key, "revoke")) { if (m->nrevoke >= CALDERA_MANIFEST_MAX_KEYS) return MANIFEST_E_TOO_MANY; if (!parse_hex(val, vn, m->revoke[m->nrevoke], 32)) return MANIFEST_E_HEX; ++m->nrevoke; }
         else if (sp == 3 && starts(key, "sig")) { if (!parse_hex(val, vn, m->signature, 64)) return MANIFEST_E_HEX; m->has_signature = 1; m->signed_length = start; }
         else return MANIFEST_E_SYNTAX;
     }

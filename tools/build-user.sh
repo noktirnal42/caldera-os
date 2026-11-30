@@ -13,10 +13,11 @@ mkdir -p "$OUT"
 # programs that link extra freestanding modules from kernel/
 typeset -A EXTRA
 TETHER_OBJS="$OUT/sha256.o $OUT/sha512.o $OUT/ed25519.o $OUT/x25519.o $OUT/hkdf.o $OUT/chacha20poly1305.o $OUT/tethercore.o"
-EXTRA[update]="$OUT/sha256.o $OUT/update_manifest.o $OUT/sha512.o $OUT/ed25519.o"
+EXTRA[update]="$OUT/sha256.o $OUT/update_manifest.o $OUT/update_trust.o $OUT/sha512.o $OUT/ed25519.o"
 for m in sha512 ed25519 x25519 hkdf chacha20poly1305; do "$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic -Wall -Wextra -Werror -I kernel -c kernel/crypto/$m.c -o "$OUT/$m.o"; done
 "$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic -Wall -Wextra -Werror -I kernel -c kernel/crypto/sha256.c -o "$OUT/sha256.o"
 "$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic -Wall -Wextra -Werror -I kernel -c kernel/update_manifest.c -o "$OUT/update_manifest.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic -Wall -Wextra -Werror -I kernel -c kernel/update_trust.c -o "$OUT/update_trust.o"
 "$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic -Wall -Wextra -Werror -I kernel -c kernel/tether.c -o "$OUT/tethercore.o"
 EXTRA[tether]="$TETHER_OBJS"
 EXTRA[tetherd]="$TETHER_OBJS"

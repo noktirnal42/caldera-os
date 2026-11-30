@@ -1,6 +1,6 @@
 # Caldera Update: pull updates from GitHub, verify them, apply them, roll back
 
-**Status: working for user-space files over plain HTTP: signed manifests (Ed25519), SHA-256 verification, staged apply with journal and rollback, manual and automatic modes. Not yet: pulling from GitHub directly (needs TLS), kernel/boot-loader updates, key rotation.**
+**Status: working for user-space files over plain HTTP: signed manifests (Ed25519), key rotation and revocation, SHA-256 verification, staged apply with journal and rollback, manual and automatic modes. Not yet: pulling from GitHub directly (needs TLS), kernel/boot-loader updates.**
 
 ## What is updated
 - **Packages** — the base system is a set of files under `/BIN`, `/ETC`, … described by a release manifest. User-space files can be replaced while the system runs.
@@ -9,8 +9,16 @@
 ## Source of updates
 GitHub Releases of the project repository (`releases/latest` plus a `manifest` asset), mirrored on the project's GitHub Pages site. **Reaching GitHub needs HTTPS, which needs TLS 1.3 + certificate validation — not built yet.** Until then:
 - the client speaks plain HTTP to a configurable **update server** (a mirror, or a small relay run by the user: `tools/update-server.py`), and
-- *the transport does not need to be trusted*, because every manifest is **signed** (Ed25519, planned) and every file is checked against its SHA-256 in the signed manifest. A hostile network can delay updates but not change them. The vendor's public key is installed as `/ETC/UPDATE.KEY`; when it exists the client **requires** a valid signature and refuses unsigned or wrongly signed manifests before downloading anything (without the key file it warns that manifests are unauthenticated). Keys are made with `tools/make-update.py genkey`; the private seed stays outside the repository. There is no key rotation or revocation yet: replacing the key means replacing `/ETC/UPDATE.KEY` by other means.
+- *the transport does not need to be trusted*, because every manifest is **signed** (Ed25519, planned) and every file is checked against its SHA-256 in the signed manifest. A hostile network can delay updates but not change them. The vendor's public key is installed as `/ETC/UPDATE.KEY`; when it exists the client **requires** a valid signature and refuses unsigned or wrongly signed manifests before downloading anything (without the key file it warns that manifests are unauthenticated). Keys are made with `tools/make-update.py genkey`; the private seed stays outside the repository. Key rotation and revocation: see below.
 - Rollback protection: manifests carry a monotonically increasing `serial`; the client refuses an older one.
+
+## Key rotation and revocation
+`/ETC/UPDATE.KEY` is a *set* of keys, one per line: `<64 hex>` trusted, `revoked <64 hex>` retired (comments with `#`; the old one-key file is still valid). A manifest must be signed by any trusted key. A *verified* manifest may add `trust <64 hex>` and `revoke <64 hex>` lines (before `sig`, so they are signed; up to 4 of each), which the client applies **before installing any file** and saves to the key file:
+- a revoked key stays revoked for ever and can never be trusted again, even by a manifest a trusted key signed;
+- a change that would leave no trusted key is refused (no lock-out), and a refused change leaves the key file untouched;
+- trusting and revoking the same key in one manifest is refused; `update check` only reports pending key changes, `update apply` makes them (a pure-rotation release with no files works).
+Typical rotation: release N signed by the old key with `trust NEW`; release N+1 signed by NEW with `revoke OLD` (or both in one step: sign with OLD, `trust NEW`, `revoke OLD`). `tools/make-update.py build ... --trust HEX --revoke HEX` makes such manifests.
+**Honest limit:** revocation protects a client only once it has seen the revoking manifest; a client that missed it still trusts a leaked key, so rotate *before* retiring a key and treat a leaked signing key as an incident (ship the revocation first, from the new key). There is no offline "root of roots" and no threshold signing yet.
 
 ## Manifest (text, one record per line, easy to parse in a freestanding client)
 ```
