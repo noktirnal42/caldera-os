@@ -59,9 +59,9 @@ static int conn_write(const void *d, size_t n) {
     while (n) { size_t k = n > TLS_APP_MAX ? TLS_APP_MAX : n; if (caldera_tls_write(&T, p, k) || tls_flush()) return -1; p += k; n -= k; }
     return 0;
 }
-static int emit(const char *p, size_t n) { return n ? write_all(out_fd, p, n) : 0; }
+static int emit(const char *p, size_t n) { if (!n) return 0; int r = write_all(out_fd, p, n); if (r) eprintf("fetch: cannot write the output (error %d)\n", r); return r; }
 static uint32_t resolve_override;
-static char locbuf[512];
+static char locbuf[2048];
 int main(int argc, char **argv) {
     int show = 0, i = 1; const char *ofile = 0; int64_t timeout_s = 0;
     for (; i < argc && argv[i][0] == '-'; ++i) { if (!strcmp(argv[i], "-i")) show = 1; else if (!strcmp(argv[i], "-o") && i + 1 < argc) ofile = argv[++i]; else if (!strcmp(argv[i], "-R") && i + 1 < argc) { resolve_override = parse_ipv4(argv[++i]); if (!resolve_override) { eprintf("fetch: -R needs a dotted IPv4 address\n"); return 2; } } else if (!strcmp(argv[i], "-T") && i + 1 < argc) { timeout_s = atoi(argv[++i]); if (timeout_s < 1 || timeout_s > 600) { eprintf("fetch: -T takes 1 to 600 seconds\n"); return 2; } } else { eprintf("usage: fetch [-i] [-T SECONDS] [-o FILE] [-R IP] http(s)://HOST[:PORT]/PATH\n"); return 2; } }
@@ -79,7 +79,7 @@ again:
     if (*p == ':') { ++p; port = atoi(p); while (*p >= '0' && *p <= '9') ++p; if (port < 1 || port > 65535) { eprintf("fetch: bad port\n"); return 2; } }
     const char *path = *p ? p : "/";
     if (!host[0] || *path != '/') { eprintf("fetch: bad URL\n"); return 2; }
-    if (strlen(path) > 500) { eprintf("fetch: path too long\n"); return 2; }
+    if (strlen(path) > 2000) { eprintf("fetch: path too long\n"); return 2; }
     for (const char *c = path; *c; ++c) if ((unsigned char)*c <= ' ' || *c == 0x7F) { eprintf("fetch: the path may not contain spaces or control characters\n"); return 2; }
     uint32_t ip = resolve_override ? resolve_override : parse_ipv4(host);
     if (!ip) {
@@ -92,7 +92,7 @@ again:
     if (fd == CALDERA_E_PERM) { eprintf("fetch: this program may not use the network\n"); return 3; }
     if (fd >= 0 && timeout_s) sys_socktimeout((int)fd, (uint64_t)timeout_s * 1000);
     if (fd < 0 || sys_connect((int)fd, ip, (uint64_t)port) < 0) { eprintf("fetch: cannot connect to %s\n", host); return 1; }
-    static char req[800];
+    static char req[2300];
     int redirect = 0;
     int rl = 0;
     { static const char a[] = "GET "; memcpy(req, a, 4); rl = 4; }
@@ -179,7 +179,7 @@ again:
     }
     sys_close((int)fd);
     if (redirect) {
-        static char next[512]; static int hops;
+        static char next[2048]; static int hops;
         if (++hops > 5) { eprintf("fetch: too many redirects\n"); return 1; }
         if (strncmp(locbuf, "https://", 8) && !(strncmp(locbuf, "http://", 7) == 0 && !use_tls)) { eprintf("fetch: refusing a redirect to %s (only https from https, http or https from http)\n", locbuf); return 1; }
         size_t ln = strlen(locbuf); memcpy(next, locbuf, ln + 1); url = next; locbuf[0] = 0; resolve_override = 0;     /* another host: resolve it normally */
@@ -191,5 +191,6 @@ again:
     if (chunked && cs != C_DONE) { eprintf("fetch: the chunked body was cut short\n"); return 1; }
     if (!chunked && content_length >= 0 && body_seen < content_length) { eprintf("fetch: the body was cut short (%d of %d bytes)\n", (int)body_seen, (int)content_length); return 1; }
     if (out_fd != 1) sys_close(out_fd);
+    if (status < 200 || status >= 300) { char first[48]; size_t k = 0; for (; k < sizeof first - 1 && hdr[k] && hdr[k] != '\r'; ++k) first[k] = hdr[k]; first[k] = 0; eprintf("fetch: the server answered %d [%s] (hn=%d)\n", status, first, (int)hn); }
     return status >= 200 && status < 300 ? 0 : 1;
 }

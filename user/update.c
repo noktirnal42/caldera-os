@@ -124,8 +124,9 @@ static int http_get(const char *path_suffix, const char *dest) {              /*
     if (resolve_ip[0]) { argv[1] = "-R"; argv[2] = resolve_ip; }
     int64_t pid = sys_spawn("/BIN/FETCH.ELF", argv, CALDERA_CAP_NET);
     if (pid < 0) { eprintf("update: cannot start fetch (error %d)\n", (int)pid); return -1; }
-    int64_t st = 0;
-    return sys_wait(pid, &st) == 0 && st == 0 ? 0 : -1;
+    int64_t st = 0; int64_t wr = sys_wait(pid, &st);
+    if (wr != 0 || st != 0) eprintf("update: fetch %s (wait %d, status %d)\n", wr == 1 ? "crashed" : "failed", (int)wr, (int)st);
+    return wr == 0 && st == 0 ? 0 : -1;
 }
 
 /* Put back what an interrupted or failed apply replaced. Safe to run when there is nothing to restore. */
@@ -204,10 +205,14 @@ static int apply_key_changes(void) {
 
 /* A kernel in the manifest: download it, check size and SHA-256, and have the kernel stage it in the inactive boot slot (needs the BOOT right and ESP access). */
 #define KERNEL_NEW "/UPDATE/KERNEL.NEW"
-static int stage_kernel(void) {
+static int fetch_kernel(void) {          /* phase 1, with the other downloads: BEFORE any program is replaced (the downloader itself may be one of them) */
     uint8_t d[32]; uint64_t sz;
     if (http_get("/files/KERNEL.BIN", KERNEL_NEW) != 0 || hash_file(KERNEL_NEW, d, &sz) != 0) { eprintf("update: could not download the kernel\n"); return -1; }
     if (sz != M.kernel_size || !caldera_digest_equal(d, M.kernel_sha256, 32)) { eprintf("update: the kernel does not match the manifest (size or SHA-256)\n"); sys_unlink(KERNEL_NEW); return -1; }
+    SAY("  downloaded and verified the kernel (%d bytes)\n", (int)sz);
+    return 0;
+}
+static int stage_kernel(void) {          /* phase 2: hand the verified file to the kernel */
     int64_t r = sys_bootslot(CALDERA_BOOT_STAGE, (uint64_t)KERNEL_NEW, 3);
     sys_unlink(KERNEL_NEW);
     if (r == CALDERA_E_PERM) { eprintf("update: this program may not stage kernels\n"); return -1; }
@@ -228,7 +233,7 @@ static int cmd_check(int apply) {
     if (key_changes && !apply) { SAY("update: version %s (serial %d) changes the trusted update keys: run 'update apply'\n", M.version, (int)M.serial); return 10; }
     int kernel_pending = M.has_kernel && M.serial > have;
     if (kernel_pending && !apply) { SAY("update: version %s (serial %d) includes a new kernel (%d bytes): run 'update apply'\n", M.version, (int)M.serial, (int)M.kernel_size); if (!nchanged) return 10; }
-    if (nchanged == 0 && kernel_pending && apply) { if (key_changes && apply_key_changes() != 0) return 1; if (stage_kernel() != 0) return 1; save_serial(M.serial); return 0; }
+    if (nchanged == 0 && kernel_pending && apply) { if (key_changes && apply_key_changes() != 0) return 1; if (fetch_kernel() != 0 || stage_kernel() != 0) return 1; save_serial(M.serial); return 0; }
     if (nchanged == 0) { if (key_changes && apply_key_changes() != 0) return 1; if (M.serial > have) save_serial(M.serial); SAY("update: up to date (version %s, serial %d)\n", M.version, (int)M.serial); return 0; }
     SAY("update: version %s (serial %d) is available: %d file(s) differ\n", M.version, (int)M.serial, (int)nchanged);
     for (unsigned k = 0; k < nchanged; ++k) SAY("  %s (%d bytes)\n", M.files[changed[k]].path, (int)M.files[changed[k]].size);
@@ -245,7 +250,8 @@ static int cmd_check(int apply) {
         if (sz != f->size || !caldera_digest_equal(d, f->sha256, 32)) { eprintf("update: %s does not match the manifest (size or SHA-256); nothing was changed\n", f->path); clean_stage(); return 1; }
         SAY("  downloaded and verified %s\n", f->path);
     }
-    if (key_changes && apply_key_changes() != 0) { clean_stage(); return 1; }
+    if (kernel_pending && fetch_kernel() != 0) { clean_stage(); return 1; }
+    if (key_changes && apply_key_changes() != 0) { clean_stage(); sys_unlink(KERNEL_NEW); return 1; }
     /* 2. journal, back up, swap, verify; any failure restores */
     if (write_file(JOURNAL, "applying\n", 9) != 0) { eprintf("update: cannot write the journal\n"); clean_stage(); return 1; }
     static char idx[4096]; size_t il = 0;
@@ -270,6 +276,7 @@ static int cmd_check(int apply) {
     save_serial(M.serial);
     sys_unlink(JOURNAL);
     clean_stage();
+    sys_unlink(KERNEL_NEW);
     SAY("update: now at version %s (serial %d). Programs already running keep the old code until they are restarted.\n", M.version, (int)M.serial);
     return 0;
 }

@@ -593,12 +593,16 @@ int main(int argc, char **argv) {
                   if (!fails) printf("init: update over https ok\n");
               }
               if (sys_stat("/ETC/GHREAL.ON", &uh) == 0) {
-                  char *g1[] = { "fetch", "-i", "-o", "GH.TMP", "https://github.com/noktirnal42/caldera-os/raw/main/LICENSE", 0 };
-                  int64_t gp = sys_spawn("/BIN/FETCH.ELF", g1, CALDERA_CAP_NET); sys_wait(gp, &status);
-                  caldera_user_stat gs;
-                  if (status == 0 && sys_stat("GH.TMP", &gs) == 0 && gs.size > 10000) printf("init: github redirect ok (%d bytes over two TLS hosts)\n", (int)gs.size);
-                  else printf("init: github redirect skipped or failed (status %d)\n", (int)status);
-                  sys_unlink("GH.TMP");
+                  static const char *urls[] = { "https://github.com/noktirnal42/caldera-os/raw/main/LICENSE", "https://github.com/noktirnal42/caldera-os/releases/latest/download/manifest.txt" };
+                  static const int min_size[] = { 10000, 1000 };
+                  for (int u = 0; u < 2; ++u) {
+                      char *g1[] = { "fetch", "-i", "-o", "GH.TMP", (char *)urls[u], 0 };
+                      int64_t gp = sys_spawn("/BIN/FETCH.ELF", g1, CALDERA_CAP_NET); int64_t wr = sys_wait(gp, &status);
+                      caldera_user_stat gs;
+                      if (wr == 0 && status == 0 && sys_stat("GH.TMP", &gs) == 0 && gs.size > (uint64_t)min_size[u]) printf("init: github redirect ok (%d bytes) %s\n", (int)gs.size, u ? "(three hops, release asset)" : "(two TLS hosts)");
+                      else printf("init: github redirect skipped or failed (wait %d, status %d)\n", (int)wr, (int)status);
+                      sys_unlink("GH.TMP");
+                  }
               } }
             /* name lookup through the same sockets */
             char *host_args[] = { "host", "example.com", 0 };
