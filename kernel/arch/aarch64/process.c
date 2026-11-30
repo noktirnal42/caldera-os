@@ -341,6 +341,31 @@ static INT64 net_syscall(caldera_process *p, UINT64 nr, const UINT64 a[6], const
     }
 }
 
+static INT64 sys_poll(caldera_process *p, const caldera_sys_ops *ops, const UINT64 a[6]) {
+    UINT64 n = a[1];
+    INT64 to = (INT64)a[2];
+    if (n > CALDERA_MAX_FDS || (to > 0 && (UINT64)to > CALDERA_SLEEP_MAX_MS)) return CALDERA_E_INVAL;
+    if (n && !user_range(p, a[0], n * sizeof(caldera_pollfd), 1)) return CALDERA_E_FAULT;
+    if (to != 0 && (!ops->sleep_ms || (to > 0 && !ops->now_ms))) return CALDERA_E_NOSYS;
+    caldera_pollfd f[CALDERA_MAX_FDS];
+    if (n && !caldera_process_copy_in(p, f, a[0], n * sizeof f[0])) return CALDERA_E_FAULT;
+    UINT64 deadline = to > 0 ? ops->now_ms() + (UINT64)to : 0;
+    for (;;) {
+        INT64 ready = 0;
+        for (UINT64 i = 0; i < n; ++i) {
+            f[i].revents = 0;
+            if (f[i].fd < 0) continue;
+            UINT32 ev = (UINT32)(UINT16)f[i].events & (CALDERA_POLLIN | CALDERA_POLLOUT);
+            f[i].revents = (int16_t)caldera_vfs_poll_ready(ops->vfs, &p->fds, f[i].fd, ev);
+            if (f[i].revents) ++ready;
+        }
+        int expired = to == 0 || (to > 0 && ops->now_ms() >= deadline);
+        if (ready || expired) return !n || caldera_process_copy_out(p, a[0], f, n * sizeof f[0]) ? ready : CALDERA_E_FAULT;
+        p->safe_wait = 1; int ok = ops->sleep_ms(1); p->safe_wait = 0;          /* look again after a tick: sockets, pipes and the console wake different keys */
+        if (!ok) return CALDERA_E_AGAIN;
+    }
+}
+
 static INT64 file_syscall(caldera_process *p, UINT64 nr, const UINT64 a[6], const caldera_sys_ops *ops) {
     caldera_vfs *v = ops->vfs;
     char path[CALDERA_PATH_MAX];
@@ -499,6 +524,8 @@ static INT64 syscall_inner(caldera_process *p, UINT64 nr, const UINT64 a[6], con
         if (!ops->sleep_ms) return CALDERA_E_NOSYS;
         if (a[0] > CALDERA_SLEEP_MAX_MS) return CALDERA_E_INVAL;
         { p->safe_wait = 1; int ok = ops->sleep_ms(a[0]); p->safe_wait = 0; return ok ? 0 : CALDERA_E_AGAIN; }
+    case CALDERA_SYS_POLL:
+        return ops->vfs ? sys_poll(p, ops, a) : CALDERA_E_NOSYS;
     case CALDERA_SYS_GETRANDOM: {
         if (!ops->getrandom) return CALDERA_E_NOSYS;
         if (a[1] > CALDERA_GETRANDOM_MAX || (a[2] & ~(UINT64)CALDERA_GRND_WEAK)) return CALDERA_E_INVAL;

@@ -6,6 +6,7 @@
 int caldera_console_in_init(void);                         /* enable UART receive + its interrupt; 0 on failure */
 void caldera_console_in_shutdown(void);
 int caldera_console_in_read(void *ctx, void *buf, UINT32 length);   /* VFS hook: bytes, 0 = EOF, -1 = would block */
+int caldera_console_in_ready(void *ctx);                           /* VFS poll hook: 1 if a read would not block */
 const void *caldera_console_in_key(void);
 void caldera_console_in_inject(UINT8 byte);                // test hook: as if the byte had arrived from the UART
 UINT64 caldera_console_in_uart_bytes(void);                // bytes received through the UART interrupt path

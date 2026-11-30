@@ -48,6 +48,9 @@ static UINT64 fake_now = 12345, last_sleep; static int sleep_ok = 1;
 static UINT64 f_now(void) { return fake_now; }
 static int f_sleep(UINT64 ms) { last_sleep = ms; return sleep_ok; }
 static INT64 f_kill(caldera_process *parent, UINT64 pid) { (void)parent; return (INT64)pid + 1000; }
+static UINT64 pclock; static int psleeps, pbreak_after = -1;
+static UINT64 p_now(void) { return pclock; }
+static int p_sleep(UINT64 ms) { pclock += ms; ++psleeps; if (pbreak_after >= 0 && psleeps >= pbreak_after) return 0; return 1; }
 static UINT32 rnd_flags_seen; static int rnd_ret, rnd_calls;
 static int f_getrandom(void *buf, UINT64 len, UINT32 flags) { ++rnd_calls; rnd_flags_seen = flags; if (rnd_ret) return rnd_ret; for (UINT64 i = 0; i < len; ++i) ((UINT8 *)buf)[i] = (UINT8)(0xA0 + i); return 0; }
 static const caldera_sys_ops OPS = { f_console, f_block, f_wake, f_yield, f_exit, f_spawn, &test_vfs, f_wait, f_now, f_sleep, f_kill, 0, f_getrandom };
@@ -223,6 +226,33 @@ static void test_syscalls(void) {
         assert(caldera_process_copy_in(p, back, g[0], 8)); for (int i = 0; i < 8; ++i) assert(back[i] == 0);        /* and nothing was written */
         rnd_ret = 0;
         caldera_sys_ops nr = OPS; nr.getrandom = 0; assert(caldera_syscall(p, CALDERA_SYS_GETRANDOM, g, &nr) == CALDERA_E_NOSYS);
+    }
+    {   /* poll: validation, immediate answers, timeouts and waiting for a pipe */
+        caldera_sys_ops po = OPS; po.now_ms = p_now; po.sleep_ms = p_sleep;
+        int pp[2]; assert(caldera_vfs_make_pipe(&test_vfs, &p->fds, pp) == 0);
+        UINT64 ua = CALDERA_USER_TOP - 256;
+        caldera_pollfd f[3] = { { pp[0], CALDERA_POLLIN, 77 }, { pp[1], CALDERA_POLLOUT, 77 }, { -1, CALDERA_POLLIN, 77 } };
+        UINT64 g[6] = { ua, 3, 0 };
+        assert(caldera_process_copy_out(p, ua, f, sizeof f));
+        assert(caldera_syscall(p, CALDERA_SYS_POLL, g, &po) == 1);                                        /* only the write end is ready */
+        caldera_pollfd r[3]; assert(caldera_process_copy_in(p, r, ua, sizeof r));
+        assert(r[0].revents == 0 && r[1].revents == CALDERA_POLLOUT && r[2].revents == 0 && r[0].fd == pp[0]);
+        pclock = 1000; psleeps = 0; g[2] = 50; f[1].fd = -1; assert(caldera_process_copy_out(p, ua, f, sizeof f));
+        assert(caldera_syscall(p, CALDERA_SYS_POLL, g, &po) == 0 && pclock >= 1050 && pclock < 1060 && psleeps >= 49);   /* times out after about 50 ms */
+        const void *k; assert(caldera_vfs_write(&test_vfs, &p->fds, pp[1], "x", 1, &k) == 1);
+        pclock = 0; g[2] = (UINT64)-1; assert(caldera_syscall(p, CALDERA_SYS_POLL, g, &po) == 1 && pclock == 0);   /* ready at once, no waiting */
+        caldera_vfs_read(&test_vfs, &p->fds, pp[0], r, 1, &k);
+        pbreak_after = 3; psleeps = 0; assert(caldera_syscall(p, CALDERA_SYS_POLL, g, &po) == CALDERA_E_AGAIN); pbreak_after = -1;   /* an infinite wait the kernel abandons */
+        g[2] = CALDERA_SLEEP_MAX_MS + 1; assert(caldera_syscall(p, CALDERA_SYS_POLL, g, &po) == CALDERA_E_INVAL);
+        g[2] = 0; g[1] = CALDERA_MAX_FDS + 1; assert(caldera_syscall(p, CALDERA_SYS_POLL, g, &po) == CALDERA_E_INVAL);
+        g[1] = 3; g[0] = 0x48000000ULL; assert(caldera_syscall(p, CALDERA_SYS_POLL, g, &po) == CALDERA_E_FAULT);
+        g[0] = CALDERA_USER_TOP - 8; assert(caldera_syscall(p, CALDERA_SYS_POLL, g, &po) == CALDERA_E_FAULT);     /* runs off the end */
+        g[0] = ua; g[1] = 0; g[2] = 0; assert(caldera_syscall(p, CALDERA_SYS_POLL, g, &po) == 0);                  /* nothing to watch */
+        caldera_pollfd bad = { 14, CALDERA_POLLIN, 0 }; g[1] = 1; assert(caldera_process_copy_out(p, ua, &bad, sizeof bad));
+        assert(caldera_syscall(p, CALDERA_SYS_POLL, g, &po) == 1 && (caldera_process_copy_in(p, &bad, ua, sizeof bad), bad.revents == CALDERA_POLLNVAL));
+        caldera_sys_ops nsl = po; nsl.sleep_ms = 0; g[2] = 5; assert(caldera_syscall(p, CALDERA_SYS_POLL, g, &nsl) == CALDERA_E_NOSYS);
+        caldera_sys_ops nov = po; nov.vfs = 0; assert(caldera_syscall(p, CALDERA_SYS_POLL, g, &nov) == CALDERA_E_NOSYS);
+        caldera_vfs_close(&test_vfs, &p->fds, pp[0]); caldera_vfs_close(&test_vfs, &p->fds, pp[1]);
     }
     assert(caldera_syscall(0, 1, a, &OPS) == CALDERA_E_INVAL && caldera_syscall(p, 1, 0, &OPS) == CALDERA_E_INVAL && caldera_syscall(p, 1, a, 0) == CALDERA_E_INVAL);
 

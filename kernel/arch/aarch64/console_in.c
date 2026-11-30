@@ -61,6 +61,13 @@ int caldera_console_in_read(void *ctx, void *buf, UINT32 length) {
     caldera_irq_restore(f);
     return r;
 }
+int caldera_console_in_ready(void *ctx) {
+    (void)ctx;
+    caldera_irq_flags f = caldera_irq_save();
+    int r = !inited || caldera_tty_ready(&tty);
+    caldera_irq_restore(f);
+    return r;
+}
 const void *caldera_console_in_key(void) { return &key_object; }
 
 void caldera_console_in_inject(UINT8 byte) {

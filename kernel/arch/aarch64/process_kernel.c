@@ -126,6 +126,7 @@ void caldera_exec_set_volume(struct caldera_fat *fs, caldera_pmm *pmm) {
         caldera_vfs_init(&kvfs, &ops, vfs_console, vfs_wake, 0);
         caldera_vfs_set_console_input(&kvfs, caldera_console_in_read, caldera_console_in_key());
         caldera_netsvc_attach(&kvfs);
+        caldera_vfs_set_ready_hooks(&kvfs, caldera_netsvc_sock_ready, caldera_console_in_ready);
         OPS.vfs = &kvfs;
     }
     exec_fs = fs; exec_pmm = pmm;

@@ -246,6 +246,28 @@ static int v_write(void *ctx, int id, const void *buf, UINT32 length) {
     if (w < 0) return done(s, CALDERA_E_PIPE);
     return would_block(s);
 }
+int caldera_netsvc_sock_ready(void *ctx, int id, UINT32 events) {
+    (void)ctx;
+    sock_t *s = get(id);
+    if (!s) return CALDERA_POLLNVAL;
+    UINT32 r = 0;
+    if (s->kind == CALDERA_SOCK_UDP) {
+        if (s->idx >= 0 && net.udp[s->idx].ready) r |= CALDERA_POLLIN;
+        return (int)(r | (events & CALDERA_POLLOUT));
+    }
+    if (s->listening) {
+        service_listeners();
+        if (s->pending >= 0 && caldera_tcp_get_state(&net, s->pending) == TCP_ESTABLISHED) r |= CALDERA_POLLIN;
+        return (int)r;
+    }
+    if (s->idx < 0) return CALDERA_POLLHUP;
+    const caldera_tcp_conn *c = &net.tcp[s->idx];
+    if (c->error != TCP_ERR_NONE) r |= CALDERA_POLLERR;
+    if (c->rx_count > 0 || c->peer_closed || c->state == TCP_CLOSED) r |= CALDERA_POLLIN;      /* data, or an end of stream/reset to read */
+    if (c->state == TCP_CLOSED || (c->peer_closed && c->rx_count == 0)) r |= CALDERA_POLLHUP;
+    if ((c->state == TCP_ESTABLISHED || c->state == TCP_CLOSE_WAIT) && c->tx_len < CALDERA_TCP_BUFFER) r |= CALDERA_POLLOUT;
+    return (int)(r & (events | CALDERA_POLLERR | CALDERA_POLLHUP));
+}
 static void v_close(void *ctx, int id) { (void)ctx; close_socket(id); }
 
 static const caldera_net_ops NOPS = { s_socket, s_bind, s_connect, s_sendto, s_recvfrom, s_timeout, s_listen, s_accept };

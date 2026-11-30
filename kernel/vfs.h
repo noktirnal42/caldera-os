@@ -57,6 +57,8 @@ typedef struct {
     int (*sock_write)(void *ctx, int id, const void *buf, UINT32 length);
     void (*sock_close)(void *ctx, int id);
     const void *sock_key;
+    int (*sock_ready)(void *ctx, int id, UINT32 events);    /* poll: the CALDERA_POLL* bits that hold for socket `id` */
+    int (*console_ready)(void *ctx);                      /* poll: 1 if a console read would not block */
     caldera_vfs_object objects[CALDERA_VFS_OBJECTS];
     caldera_vfs_pipe pipes[CALDERA_VFS_PIPES];
 } caldera_vfs;
@@ -70,6 +72,9 @@ void caldera_fdtable_init(caldera_fdtable *t);                     /* all closed
 void caldera_vfs_set_console_input(caldera_vfs *v, int (*read)(void *ctx, void *buf, UINT32 length), const void *key);
 void caldera_vfs_set_sockets(caldera_vfs *v, int (*read)(void *, int, void *, UINT32), int (*write)(void *, int, const void *, UINT32), void (*close)(void *, int), const void *key);
 /* A descriptor for network socket `id`; closes the socket itself if no descriptor is available. */
+void caldera_vfs_set_ready_hooks(caldera_vfs *v, int (*sock_ready)(void *, int, UINT32), int (*console_ready)(void *));
+/* Which of the CALDERA_POLL* bits hold for fd right now (CALDERA_POLLNVAL if it is not open). Never blocks. `events` selects POLLIN/POLLOUT. */
+UINT32 caldera_vfs_poll_ready(caldera_vfs *v, caldera_fdtable *t, int fd, UINT32 events);
 int caldera_vfs_make_socket(caldera_vfs *v, caldera_fdtable *t, int id);
 int caldera_vfs_socket_id(caldera_vfs *v, caldera_fdtable *t, int fd);   /* the socket id behind fd, or CALDERA_E_BADHANDLE if fd is not a socket */
 int caldera_fdtable_std(caldera_vfs *v, caldera_fdtable *t);       /* descriptors 0, 1 and 2 on the console */

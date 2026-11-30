@@ -280,11 +280,56 @@ static void test_stress(void) {
     for (UINT32 p = 0; p < CALDERA_VFS_PIPES; ++p) assert(!vfs.pipes[p].in_use);
 }
 
+static int con_ready_value, sock_events_given;
+static int con_read_none(void *c, void *b, UINT32 n) { (void)c; (void)b; (void)n; return -1; }
+static int con_ready(void *c) { (void)c; return con_ready_value; }
+static int sock_ready(void *c, int id, UINT32 ev) { (void)c; sock_events_given = (int)ev; return id == 7 ? (int)(ev & CALDERA_POLLIN) : CALDERA_POLLHUP; }
+static void test_poll(void) {
+    fresh();
+    caldera_fdtable t; caldera_fdtable_init(&t);
+    assert(caldera_vfs_poll_ready(&vfs, &t, 0, CALDERA_POLLIN) == CALDERA_POLLNVAL && caldera_vfs_poll_ready(&vfs, &t, -1, CALDERA_POLLIN) == CALDERA_POLLNVAL && caldera_vfs_poll_ready(&vfs, &t, 99, CALDERA_POLLIN) == CALDERA_POLLNVAL);
+    int fds[2]; assert(caldera_vfs_make_pipe(&vfs, &t, fds) == 0);
+    const UINT32 IN = CALDERA_POLLIN, OUT = CALDERA_POLLOUT;
+    assert(caldera_vfs_poll_ready(&vfs, &t, fds[0], IN) == 0);                                   /* empty pipe: nothing to read */
+    assert(caldera_vfs_poll_ready(&vfs, &t, fds[1], OUT) == OUT && caldera_vfs_poll_ready(&vfs, &t, fds[1], IN) == 0);
+    const void *k; assert(caldera_vfs_write(&vfs, &t, fds[1], "abc", 3, &k) == 3);
+    assert(caldera_vfs_poll_ready(&vfs, &t, fds[0], IN) == IN && caldera_vfs_poll_ready(&vfs, &t, fds[0], OUT) == IN * 0);
+    UINT8 big[CALDERA_VFS_PIPE_BYTES]; memset(big, 1, sizeof big);
+    caldera_vfs_read(&vfs, &t, fds[0], big, 3, &k);
+    assert(caldera_vfs_write(&vfs, &t, fds[1], big, sizeof big, &k) == (int)sizeof big);
+    assert(caldera_vfs_poll_ready(&vfs, &t, fds[1], OUT) == 0);                                  /* full pipe: a write would block */
+    assert(caldera_vfs_read(&vfs, &t, fds[0], big, 10, &k) == 10 && caldera_vfs_poll_ready(&vfs, &t, fds[1], OUT) == OUT);
+    caldera_vfs_close(&vfs, &t, fds[1]);                                                         /* writer gone: data still readable, then end of stream */
+    assert(caldera_vfs_poll_ready(&vfs, &t, fds[0], IN) == (IN | CALDERA_POLLHUP));
+    while (caldera_vfs_read(&vfs, &t, fds[0], big, sizeof big, &k) > 0) {}
+    assert(caldera_vfs_poll_ready(&vfs, &t, fds[0], IN) == (IN | CALDERA_POLLHUP));              /* end of stream is readable: read returns 0 */
+    assert(caldera_vfs_poll_ready(&vfs, &t, fds[0], 0) == CALDERA_POLLHUP);                      /* and reported even when not asked for */
+    caldera_fdtable_close_all(&vfs, &t); caldera_fdtable_init(&t);
+    assert(caldera_vfs_make_pipe(&vfs, &t, fds) == 0); caldera_vfs_close(&vfs, &t, fds[0]);      /* reader gone: writing would fail */
+    assert(caldera_vfs_poll_ready(&vfs, &t, fds[1], OUT) == CALDERA_POLLERR);
+    caldera_fdtable_close_all(&vfs, &t); caldera_fdtable_init(&t);
+    assert(caldera_fdtable_std(&vfs, &t) == 0);                                                  /* the console */
+    assert(caldera_vfs_poll_ready(&vfs, &t, 1, OUT) == OUT && caldera_vfs_poll_ready(&vfs, &t, 0, IN) == IN);   /* no input source here: read sees end of file */
+    caldera_vfs_set_console_input(&vfs, con_read_none, &con_ready_value);                       /* an input source exists, so readiness comes from the hook */
+    caldera_vfs_set_ready_hooks(&vfs, sock_ready, con_ready);
+    con_ready_value = 0; assert(caldera_vfs_poll_ready(&vfs, &t, 0, IN) == 0 && caldera_vfs_poll_ready(&vfs, &t, 1, OUT) == OUT);
+    con_ready_value = 1; assert(caldera_vfs_poll_ready(&vfs, &t, 0, IN) == IN);
+    caldera_fdtable_close_all(&vfs, &t); caldera_fdtable_init(&t);
+    int s7 = caldera_vfs_make_socket(&vfs, &t, 7), s3 = caldera_vfs_make_socket(&vfs, &t, 3);
+    assert(s7 >= 0 && s3 >= 0);
+    assert(caldera_vfs_poll_ready(&vfs, &t, s7, IN | OUT) == IN && sock_events_given == (int)(IN | OUT));   /* the socket service decides */
+    assert(caldera_vfs_poll_ready(&vfs, &t, s3, IN) == CALDERA_POLLHUP);
+    caldera_fdtable_close_all(&vfs, &t); caldera_fdtable_init(&t);
+    int fd = caldera_vfs_open(&vfs, &t, "/", CALDERA_O_RDONLY); (void)fd;
+    caldera_vfs_set_ready_hooks(&vfs, 0, 0);
+}
+
 int main(void) {
     test_std_and_open();
     test_files();
     test_dirs();
     test_pipes();
+    test_poll();
     test_dup_and_inherit();
     test_inherit_count();
     test_stress();

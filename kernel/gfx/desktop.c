@@ -26,6 +26,11 @@ static void icon(const caldera_surface *s, icon_t k, int x, int y, int n, uint32
 }
 
 static void window(const caldera_surface *s, int x, int y, int w, int h, const char *title, icon_t k, int sc, int focused) {
+    /* a soft shadow: stacked translucent black rings that fall off with distance, offset downward as if the light were above */
+    for (int i = 14; i >= 1; i -= 1) {
+        int a = 3 + (14 - i) / 2;
+        caldera_gfx_blend(s, x - i, y - i + 8, w + 2 * i, h + 2 * i, 0x000000u, (unsigned)a);
+    }
     caldera_gfx_blend(s, x, y, w, h, WIN_BODY, 235);
     caldera_gfx_rect(s, x, y, w, h, 1, focused ? 0x6A3B24u : SEAM);
     int tb = 10 * sc + 10;

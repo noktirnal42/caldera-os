@@ -37,6 +37,7 @@ enum {
     CALDERA_SYS_LISTEN = 31,      /* (fd, port) TCP: accept connections on this port (one waiting connection at a time) */
     CALDERA_SYS_ACCEPT = 32,      /* (fd) wait for a connection; returns a new socket descriptor for it (the listening one keeps listening) */
     CALDERA_SYS_GETRANDOM = 34,   /* (buf*, len, flags) fills up to 256 random bytes and returns the count; E_NORANDOM until the kernel holds a hardware seed unless CALDERA_GRND_WEAK; see docs/RANDOM.md */
+    CALDERA_SYS_POLL = 35,        /* (caldera_pollfd* fds, nfds <= 16, timeout_ms) waits until a descriptor is ready; returns how many have revents set, 0 on timeout. timeout 0 = just look, -1 = no limit, otherwise at most one hour. Regular files are always ready. */
     CALDERA_SYS_KILL = 33         /* (pid) end a running child of the caller; wait() then reports it as killed. E_NOCHILD if it is not one, E_AGAIN if it is inside the kernel doing work that cannot be abandoned (try again) */
 };
 #define CALDERA_SLEEP_MAX_MS 3600000ull
@@ -63,6 +64,12 @@ enum {
 #define CALDERA_E_NORANDOM (-21)  /* getrandom: the kernel has no hardware-seeded generator (no virtio-rng); use CALDERA_GRND_WEAK only for non-secret data */
 #define CALDERA_GRND_WEAK 1u      /* getrandom flag: accept output not backed by a hardware seed. Never use it for keys, nonces that must be unpredictable, or challenges. */
 #define CALDERA_GETRANDOM_MAX 256u
+#define CALDERA_POLLIN 1u         /* poll events/revents: data (or end of stream, or a pending connection) can be read without blocking */
+#define CALDERA_POLLOUT 4u        /* ... a write will accept at least one byte */
+#define CALDERA_POLLERR 8u        /* revents only: the descriptor is in error (write to a pipe nobody reads, a reset connection) */
+#define CALDERA_POLLHUP 16u       /* revents only: the other end is gone */
+#define CALDERA_POLLNVAL 32u      /* revents only: not an open descriptor */
+typedef struct { int32_t fd; int16_t events, revents; } caldera_pollfd;   /* a negative fd is ignored */
 #define CALDERA_RIGHT_SEND 1u
 #define CALDERA_RIGHT_RECV 2u
 #define CALDERA_RECV_WAIT 1u

@@ -299,3 +299,33 @@ UINT32 caldera_vfs_objects_in_use(const caldera_vfs *v) {
     for (UINT32 i = 0; i < CALDERA_VFS_OBJECTS; ++i) if (v->objects[i].kind != VFS_FREE) ++n;
     return n;
 }
+
+void caldera_vfs_set_ready_hooks(caldera_vfs *v, int (*sock_ready)(void *, int, UINT32), int (*console_ready)(void *)) { v->sock_ready = sock_ready; v->console_ready = console_ready; }
+
+UINT32 caldera_vfs_poll_ready(caldera_vfs *v, caldera_fdtable *t, int fd, UINT32 events) {
+    caldera_vfs_object *o = get(v, t, fd);
+    if (!o) return CALDERA_POLLNVAL;
+    UINT32 r = 0;
+    switch (o->kind) {
+    case VFS_CONSOLE:
+        if (events & CALDERA_POLLOUT) r |= CALDERA_POLLOUT;
+        if ((events & CALDERA_POLLIN) && (!v->console_read || !v->console_ready || v->console_ready(v->hook_ctx))) r |= CALDERA_POLLIN;   /* no input device: reads see end of file at once */
+        break;
+    case VFS_FILE: case VFS_DIR: r = events & (CALDERA_POLLIN | CALDERA_POLLOUT); break;
+    case VFS_PIPE_READ: {
+        const caldera_vfs_pipe *p = &v->pipes[o->pipe];
+        if (p->writers == 0) r |= CALDERA_POLLHUP;
+        if ((events & CALDERA_POLLIN) && (p->count > 0 || p->writers == 0)) r |= CALDERA_POLLIN;
+        break; }
+    case VFS_PIPE_WRITE: {
+        const caldera_vfs_pipe *p = &v->pipes[o->pipe];
+        if (p->readers == 0) r |= CALDERA_POLLERR;
+        else if ((events & CALDERA_POLLOUT) && p->count < CALDERA_VFS_PIPE_BYTES) r |= CALDERA_POLLOUT;
+        break; }
+    case VFS_SOCKET:
+        r = v->sock_ready ? (UINT32)v->sock_ready(v->hook_ctx, o->pipe, events) : events & (CALDERA_POLLIN | CALDERA_POLLOUT);
+        break;
+    default: r = CALDERA_POLLNVAL;
+    }
+    return r;
+}

@@ -99,3 +99,4 @@ The owner asked that the visuals keep improving a little with every stretch of d
 
 ### Progress log
 - 2026-11-30, `progress/2026-11-30-step3-horizon-glow.png`: the wallpaper gained a smoldering horizon under the top bar (heat that thins over the first third of the screen, broken into clouds by the terrain noise, fissures glowing brighter inside it). Still far from the moodboard: there is no photographic lava landscape, no real fonts, no glass window surfaces or shadows, no real icons, and the boot, installer and recovery screens do not exist. Next largest gaps: window surfaces with soft shadows, then real fonts.
+- 2026-11-30, `progress/2026-11-30-step4-window-shadows.png`: soft shadows under the three windows (stacked translucent layers, light from above). Subtle; glass blur, real fonts, real icons still missing.

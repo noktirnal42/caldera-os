@@ -403,6 +403,10 @@ int main(int argc, char **argv) {
             sys_socktimeout((int)u, 1500);
             int64_t sent = sys_sendto((int)u, "caldera-udp", 11, 0x0A000202u, 18081);
             check_eq(sent, 11, "sendto");
+            caldera_pollfd upf = { (int)u, CALDERA_POLLIN | CALDERA_POLLOUT, 0 };
+            int64_t upr = sys_poll(&upf, 1, 1500);                               /* a UDP socket is writable at once and readable when the echo arrives */
+            check((upr == 1 && upf.revents == CALDERA_POLLOUT) || (upr == 1 && upf.revents == (CALDERA_POLLIN | CALDERA_POLLOUT)), "poll on a udp socket");
+            if (upr == 1 && !(upf.revents & CALDERA_POLLIN)) { upf.events = CALDERA_POLLIN; upr = sys_poll(&upf, 1, 1500); check(upr == 0 || (upr == 1 && upf.revents == CALDERA_POLLIN), "poll waits for the udp echo"); }
             int64_t got = sys_recvfrom((int)u, big, sizeof big, &from);
             if (got == CALDERA_E_TIMEDOUT) printf("init: sockets: no host echo server, udp echo skipped\n");
             else { check_eq(got, 11, "udp echo length"); check(got == 11 && !memcmp(big, "caldera-udp", 11) && from.ip == 0x0A000202u && from.port == 18081, "udp echo contents and source"); if (!fails) printf("init: sockets: udp echo ok\n"); }
@@ -421,6 +425,10 @@ int main(int argc, char **argv) {
                 int off = 0;
                 while (off < 5000) { int64_t w = sys_write((int)c, pat + off, 5000 - off); if (w <= 0) break; off += (int)w; }
                 check_eq(off, 5000, "tcp send");
+                { caldera_pollfd cp = { (int)c, CALDERA_POLLIN | CALDERA_POLLOUT, 0 };
+                  check(sys_poll(&cp, 1, 3000) == 1 && (cp.revents & CALDERA_POLLOUT), "poll: a connected tcp socket is writable");
+                  cp.events = CALDERA_POLLIN; cp.revents = 0;
+                  check(sys_poll(&cp, 1, 5000) == 1 && cp.revents == CALDERA_POLLIN, "poll: the tcp echo makes the socket readable"); }
                 int rx = 0;
                 while (rx < 5000) { int64_t r = sys_read((int)c, back + rx, 5000 - rx); if (r <= 0) break; rx += (int)r; }
                 check_eq(rx, 5000, "tcp receive");
@@ -610,6 +618,31 @@ int main(int argc, char **argv) {
     /* the table and descriptors are usable again after all of that */
     pid = sys_spawn("/BIN/HELLO.ELF", hello41, 0);
     check_eq(sys_wait(pid, &status), 0, "reuse"); check_eq(status, 42, "reuse exit code");
+    /* --- poll: pipes, a running child, the console, timeouts, bad descriptors --- */
+    { int pp[2]; check(sys_pipe(pp) == 0, "poll: pipe");
+      caldera_pollfd pf[2] = { { pp[0], CALDERA_POLLIN, 0 }, { pp[1], CALDERA_POLLOUT, 0 } };
+      check_eq(sys_poll(pf, 2, 0), 1, "poll: only the write end of an empty pipe is ready");
+      check(pf[0].revents == 0 && pf[1].revents == CALDERA_POLLOUT, "poll: revents of an empty pipe");
+      int64_t t0 = sys_time(); pf[1].fd = -1;
+      check_eq(sys_poll(pf, 2, 120), 0, "poll: a timeout returns 0");
+      int64_t el = sys_time() - t0; check(el >= 100 && el < 1500, "poll: the timeout lasted about 120 ms");
+      char *echo_poll[] = { "echo", "polled", 0 };
+      int64_t ppid = spawn_io("/BIN/ECHO.ELF", echo_poll, -1, pp[1]);                   /* a child writes while we wait */
+      sys_close(pp[1]); pf[0].revents = 0;
+      check_eq(sys_poll(pf, 1, 10000), 1, "poll: wakes when a child writes");
+      check(pf[0].revents & CALDERA_POLLIN, "poll: POLLIN after the child wrote");
+      char pb[16]; int64_t pn = sys_read(pp[0], pb, sizeof pb); check(pn == 7 && !memcmp(pb, "polled\n", 7), "poll: the data is there");
+      sys_wait(ppid, &status);
+      pf[0].revents = 0; check_eq(sys_poll(pf, 1, 1000), 1, "poll: end of stream is readable");
+      check(pf[0].revents == (CALDERA_POLLIN | CALDERA_POLLHUP), "poll: POLLHUP when every writer has gone");
+      sys_close(pp[0]);
+      caldera_pollfd cf[3] = { { 1, CALDERA_POLLOUT, 0 }, { 13, CALDERA_POLLIN, 0 }, { -5, CALDERA_POLLIN, 9 } };
+      check_eq(sys_poll(cf, 3, 0), 2, "poll: stdout writable, a closed descriptor reported");
+      check(cf[0].revents == CALDERA_POLLOUT && cf[1].revents == CALDERA_POLLNVAL && cf[2].revents == 0, "poll: console, invalid and ignored entries");
+      check_eq(sys_poll((caldera_pollfd *)0x48000000ULL, 1, 0), CALDERA_E_FAULT, "poll refuses a kernel pointer");
+      check_eq(sys_poll(cf, 17, 0), CALDERA_E_INVAL, "poll refuses too many descriptors");
+      if (!fails) printf("init: poll ok\n"); }
+
     /* --- random numbers: getrandom is hardware-seeded or it refuses --- */
     { uint8_t ra[64], rb[64], big[4];
       int64_t r0 = sys_getrandom(ra, 32, 0);

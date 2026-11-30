@@ -12,6 +12,7 @@ void caldera_netsvc_stop(void);                             /* close every socke
 void caldera_netsvc_pump_task(void *ignored);               /* run as a scheduler task; returns when no processes remain */
 const caldera_net_ops *caldera_netsvc_ops(void);
 void caldera_netsvc_attach(caldera_vfs *v);                 /* hook sockets into the VFS (read, write, close) */
+int caldera_netsvc_sock_ready(void *ctx, int id, UINT32 events);   /* VFS poll hook */
 int caldera_netsvc_active(void);
 UINT32 caldera_netsvc_ip(void);
 UINT64 caldera_netsvc_sockets_open(void);

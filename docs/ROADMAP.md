@@ -37,6 +37,7 @@ Everything below runs only on QEMU's ARM64 `virt` machine today. Nothing has run
 | IPv6, mDNS/DNS-SD, NTP, DHCPv6, firewall, routing table | Not started | |
 | Wi-Fi, Bluetooth, Ethernet drivers for real NICs | Not started | Wi-Fi needs vendor firmware and a full 802.11 + WPA stack |
 | Sockets API for applications | Partial | descriptors from `socket`: TCP client and server (`connect`, `listen`/`accept` with one waiting connection, read/write/close) and UDP (`bind`, `sendto`, `recvfrom`) with per-socket timeouts, gated by a network right; 8 sockets system-wide. Still missing: a real accept backlog, `select`/poll, non-blocking mode, socket options, IPv6, raw sockets, per-process limits |
+| `poll` (wait on several descriptors) | Done (QEMU only) | syscall 35; polls every 1 ms instead of waiting on many keys |
 | Remote login (Tether, `docs/TETHER.md`), VPN, remote desktop | Partial | handshake, encrypted records and a non-interactive command channel work between the guest and an independent Python implementation (`docs/TETHER.md`); needs `poll`, a pty and signals for an interactive shell, then channels, file copy, rekeying |
 
 ## 4. Hardware drivers
