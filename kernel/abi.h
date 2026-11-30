@@ -1,0 +1,107 @@
+#ifndef CALDERA_ABI_H
+#define CALDERA_ABI_H
+#include <stdint.h>
+/* Kernel/user ABI shared by the kernel and user programs. AArch64 `svc #0`: syscall number in x8,
+ * arguments in x0-x5, result in x0 (negative = error). All other registers are preserved. */
+enum {
+    CALDERA_SYS_EXIT = 1,         /* (code) */
+    CALDERA_SYS_YIELD = 2,        /* () */
+    CALDERA_SYS_GETPID = 3,       /* () */
+    CALDERA_SYS_DEBUG_PRINT = 4,  /* (ptr, len) needs the debug capability */
+    CALDERA_SYS_CHAN_SEND = 5,    /* (handle, message*) 0, or E_AGAIN when the channel is full */
+    CALDERA_SYS_CHAN_RECV = 6,    /* (handle, message*, flags) 0, or E_AGAIN when empty and not CALDERA_RECV_WAIT */
+    CALDERA_SYS_SPAWN = 7,        /* (path*, arg, caps) child pid > 0; needs CALDERA_CAP_SPAWN; caps are masked by the caller's own */
+    CALDERA_SYS_WAIT = 8,         /* (pid, int64* status) 0 if the child exited (status = its exit code), 1 if it was killed by a fault (status = ESR) */
+    CALDERA_SYS_OPEN = 9,         /* (path*, flags) fd */
+    CALDERA_SYS_CLOSE = 10,       /* (fd) */
+    CALDERA_SYS_READ = 11,        /* (fd, buf*, len) bytes read; 0 at end of file */
+    CALDERA_SYS_WRITE = 12,       /* (fd, buf*, len) bytes written */
+    CALDERA_SYS_LSEEK = 13,       /* (fd, offset, whence) new offset */
+    CALDERA_SYS_FSTAT = 14,       /* (fd, caldera_user_stat*) */
+    CALDERA_SYS_STAT = 15,        /* (path*, caldera_user_stat*) */
+    CALDERA_SYS_READDIR = 16,     /* (fd, caldera_user_dirent*) 1 if an entry was returned, 0 at the end */
+    CALDERA_SYS_MKDIR = 17,       /* (path*) */
+    CALDERA_SYS_UNLINK = 18,      /* (path*) a file or an empty directory */
+    CALDERA_SYS_PIPE = 19,        /* (int32 fds[2*]) fds[0] reads, fds[1] writes */
+    CALDERA_SYS_DUP2 = 20,        /* (old, new) */
+    CALDERA_SYS_CHDIR = 21,       /* (path*) change the working directory */
+    CALDERA_SYS_GETCWD = 22,      /* (buf*, size) length of the working directory; E_INVAL if it does not fit */
+    CALDERA_SYS_TIME = 23,        /* () milliseconds since the scheduler started (monotonic) */
+    CALDERA_SYS_SLEEP = 24,       /* (milliseconds) sleep at least that long (at most one hour per call); E_INVAL beyond that */
+    CALDERA_SYS_SOCKET = 25,      /* (type) a socket descriptor: CALDERA_SOCK_UDP or CALDERA_SOCK_TCP; needs CALDERA_CAP_NET */
+    CALDERA_SYS_BIND = 26,        /* (fd, port) UDP: receive datagrams sent to this port */
+    CALDERA_SYS_CONNECT = 27,     /* (fd, ipv4, port) TCP: connect and wait; ipv4 is a host-order integer (10.0.2.2 = 0x0A000202) */
+    CALDERA_SYS_SENDTO = 28,      /* (fd, buf*, len, ipv4, port) UDP datagram, at most 1472 bytes */
+    CALDERA_SYS_RECVFROM = 29,    /* (fd, buf*, cap, caldera_sockaddr* or 0) the next UDP datagram's length; waits up to the socket timeout */
+    CALDERA_SYS_SOCKTIMEOUT = 30, /* (fd, milliseconds) how long blocking calls on this socket wait (default 30000; 0 = no limit) */
+    CALDERA_SYS_LISTEN = 31,      /* (fd, port) TCP: accept connections on this port (one waiting connection at a time) */
+    CALDERA_SYS_ACCEPT = 32,      /* (fd) wait for a connection; returns a new socket descriptor for it (the listening one keeps listening) */
+    CALDERA_SYS_KILL = 33         /* (pid) end a running child of the caller; wait() then reports it as killed. E_NOCHILD if it is not one, E_AGAIN if it is inside the kernel doing work that cannot be abandoned (try again) */
+};
+#define CALDERA_SLEEP_MAX_MS 3600000ull
+#define CALDERA_E_BADHANDLE (-1)  /* no such handle */
+#define CALDERA_E_PERM (-2)       /* the handle lacks the needed right, or the process lacks the capability */
+#define CALDERA_E_FAULT (-3)      /* a pointer argument is not (fully) accessible user memory */
+#define CALDERA_E_NOSYS (-4)
+#define CALDERA_E_AGAIN (-5)      /* would block */
+#define CALDERA_E_INVAL (-6)
+#define CALDERA_E_NOCHILD (-7)    /* wait: no such child of the caller */
+#define CALDERA_E_NOENT (-8)      /* spawn: no such file, or not a loadable executable */
+#define CALDERA_E_NOMEM (-9)      /* spawn: out of memory or process slots */
+#define CALDERA_E_EXIST (-10)
+#define CALDERA_E_ISDIR (-11)
+#define CALDERA_E_NOTDIR (-12)
+#define CALDERA_E_MFILE (-13)     /* too many open files in this process, or in the system */
+#define CALDERA_E_PIPE (-14)      /* write to a pipe nobody reads */
+#define CALDERA_E_IO (-15)
+#define CALDERA_E_NOSPC (-16)
+#define CALDERA_E_NAMETOOLONG (-17)
+#define CALDERA_E_TIMEDOUT (-18)  /* a socket operation waited too long */
+#define CALDERA_E_CONNREFUSED (-19) /* TCP connection refused or reset */
+#define CALDERA_E_NONET (-20)     /* no network interface is configured */
+#define CALDERA_RIGHT_SEND 1u
+#define CALDERA_RIGHT_RECV 2u
+#define CALDERA_RECV_WAIT 1u
+#define CALDERA_PROC_HANDLES 8u
+#define CALDERA_CAP_DEBUG 1u      /* process flag: may use DEBUG_PRINT */
+#define CALDERA_CAP_SPAWN 2u      /* process flag: may start other programs */
+#define CALDERA_CAP_NET 4u        /* process flag: may create sockets */
+#define CALDERA_SOCK_UDP 1
+#define CALDERA_SOCK_TCP 2
+#define CALDERA_SOCK_UDP_MAX 1472u
+typedef struct { uint32_t ip, port; } caldera_sockaddr;
+#define CALDERA_PATH_MAX 128u
+#define CALDERA_DEBUG_MAX 200u
+
+#define CALDERA_O_RDONLY 0u
+#define CALDERA_O_WRONLY 1u
+#define CALDERA_O_RDWR 2u
+#define CALDERA_O_ACCMODE 3u
+#define CALDERA_O_CREAT 0x40u
+#define CALDERA_O_EXCL 0x80u
+#define CALDERA_O_TRUNC 0x200u
+#define CALDERA_O_APPEND 0x400u
+#define CALDERA_O_DIRECTORY 0x10000u
+#define CALDERA_SEEK_SET 0
+#define CALDERA_SEEK_CUR 1
+#define CALDERA_SEEK_END 2
+#define CALDERA_MAX_FDS 16u
+#define CALDERA_MAX_ARGS 16u
+#define CALDERA_ARGS_BYTES 1024u
+typedef struct { uint64_t size; uint32_t is_dir, reserved; } caldera_user_stat;
+typedef struct { uint32_t size, is_dir; char name[256]; } caldera_user_dirent;
+
+typedef struct { uint32_t type, value; uint64_t request; } caldera_user_message; /* same layout as caldera_message */
+
+/* User address space (one 2 MiB window: a single level-3 table): flat image at the base, then a guard
+ * page, then an 8 KiB stack ending at the top. Everything else is unmapped. */
+#define CALDERA_USER_BASE 0x400000ULL
+#define CALDERA_USER_STACK_PAGES 2u
+#define CALDERA_USER_TOP 0x600000ULL
+#define CALDERA_USER_STACK_BASE (CALDERA_USER_TOP - CALDERA_USER_STACK_PAGES * 4096ULL)
+#define CALDERA_USER_GUARD (CALDERA_USER_STACK_BASE - 4096ULL)
+/* Flat user image: this 32-byte header at the base, then text and rodata (read/execute) padded to a page,
+ * then data (read/write) from the next page. bss follows data and is not stored in the file. */
+#define CALDERA_USER_MAGIC 0x444C4143u /* 'CALD' */
+typedef struct { uint32_t magic, entry_offset, text_size, data_size, reserved[4]; } caldera_user_header;
+#endif

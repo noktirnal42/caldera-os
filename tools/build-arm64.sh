@@ -1,0 +1,67 @@
+#!/bin/zsh
+set -euo pipefail
+ROOT_DIR="${0:A:h}/.."
+cd "$ROOT_DIR"
+LLVM_BIN="${LLVM_BIN:-/opt/homebrew/opt/llvm/bin}"
+CC="$LLVM_BIN/clang"
+OUT="$ROOT_DIR/build/arm64"
+mkdir -p "$OUT/esp/EFI/BOOT" "$OUT/esp/EFI/CALDERA"
+"$CC" -target aarch64-none-elf -c kernel/arch/aarch64/entry.S -o "$OUT/entry.o"
+zsh "$ROOT_DIR/tools/build-user.sh"
+"$CC" -target aarch64-none-elf -c kernel/arch/aarch64/context.S -o "$OUT/context.o"
+"$CC" -target aarch64-none-elf -c kernel/arch/aarch64/user_entry.S -o "$OUT/user_entry.o"
+"$CC" -target aarch64-none-elf -c kernel/arch/aarch64/user_blobs.S -o "$OUT/user_blobs.o"
+"$CC" -target aarch64-none-elf -c kernel/arch/aarch64/sched_test.S -o "$OUT/sched_test.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 ${CALDERA_TEST_EXCEPTION:+-DCALDERA_TEST_EXCEPTION} ${CALDERA_TEST_TIMER_IRQ:+-DCALDERA_TEST_TIMER_IRQ} -c kernel/arch/aarch64/main.c -o "$OUT/main.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/arch/aarch64/exception.c -o "$OUT/exception.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/arch/aarch64/memory.c -o "$OUT/memory.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/arch/aarch64/pmm.c -o "$OUT/pmm.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/arch/aarch64/pagetable.c -o "$OUT/pagetable.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/arch/aarch64/mmu.c -o "$OUT/mmu.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/arch/aarch64/heap.c -o "$OUT/heap.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/arch/aarch64/framebuffer.c -o "$OUT/framebuffer.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/arch/aarch64/timer.c -o "$OUT/timer.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/arch/aarch64/irq.c -o "$OUT/irq.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/arch/aarch64/task.c -o "$OUT/task.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/arch/aarch64/sched_policy.c -o "$OUT/sched_policy.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/ipc.c -o "$OUT/ipc.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -DCALDERA_KERNEL ${CALDERA_UNSAFE_NO_LOCKS:+-DCALDERA_UNSAFE_NO_LOCKS} -c kernel/lock.c -o "$OUT/lock.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/arch/aarch64/lock_stress.c -o "$OUT/lock_stress.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/arch/aarch64/process.c -o "$OUT/process.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/elf.c -o "$OUT/elf.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/vfs.c -o "$OUT/vfs.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/tty.c -o "$OUT/tty.o"
+for g in gfx desktop wallpaper; do "$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/gfx/$g.c -o "$OUT/gfx_$g.o"; done
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -I kernel -c kernel/arch/aarch64/desktop_show.c -o "$OUT/desktop_show.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/arch/aarch64/netsvc.c -o "$OUT/netsvc.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/arch/aarch64/console_in.c -o "$OUT/console_in.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/path.c -o "$OUT/path.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/arch/aarch64/virtio.c -o "$OUT/virtio.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/arch/aarch64/virtio_blk.c -o "$OUT/virtio_blk.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/arch/aarch64/virtio_probe.c -o "$OUT/virtio_probe.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/arch/aarch64/fs_test.c -o "$OUT/fs_test.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/fat.c -o "$OUT/fat.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/gpt.c -o "$OUT/gpt.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/blockdev.c -o "$OUT/blockdev.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/net.c -o "$OUT/net.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/http.c -o "$OUT/http.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/arch/aarch64/virtio_net.c -o "$OUT/virtio_net.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/arch/aarch64/net_bringup.c -o "$OUT/net_bringup.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/arch/aarch64/libc_min.c -o "$OUT/libc_min.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/arch/aarch64/process_kernel.c -o "$OUT/process_kernel.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -c kernel/arch/aarch64/user_test.c -o "$OUT/user_test.o"
+ld.lld -m aarch64elf -nostdlib -T kernel/arch/aarch64/linker.ld "$OUT/entry.o" "$OUT/context.o" "$OUT/sched_test.o" "$OUT/main.o" "$OUT/exception.o" "$OUT/memory.o" "$OUT/pmm.o" "$OUT/pagetable.o" "$OUT/mmu.o" "$OUT/heap.o" "$OUT/framebuffer.o" "$OUT/timer.o" "$OUT/irq.o" "$OUT/task.o" "$OUT/sched_policy.o" "$OUT/ipc.o" "$OUT/lock.o" "$OUT/lock_stress.o" "$OUT/process.o" "$OUT/elf.o" "$OUT/vfs.o" "$OUT/tty.o" "$OUT/gfx_gfx.o" "$OUT/gfx_desktop.o" "$OUT/gfx_wallpaper.o" "$OUT/desktop_show.o" "$OUT/console_in.o" "$OUT/netsvc.o" "$OUT/path.o" "$OUT/virtio.o" "$OUT/virtio_blk.o" "$OUT/virtio_probe.o" "$OUT/fs_test.o" "$OUT/fat.o" "$OUT/gpt.o" "$OUT/blockdev.o" "$OUT/net.o" "$OUT/http.o" "$OUT/virtio_net.o" "$OUT/net_bringup.o" "$OUT/libc_min.o" "$OUT/process_kernel.o" "$OUT/user_test.o" "$OUT/user_entry.o" "$OUT/user_blobs.o" -o "$OUT/kernel.elf"
+"$LLVM_BIN/llvm-objcopy" -O binary "$OUT/kernel.elf" "$OUT/esp/EFI/CALDERA/KERNEL.BIN"
+"$CC" -target aarch64-pc-windows-msvc -DCALDERA_ARM64 -ffreestanding -fno-builtin -fno-stack-protector -fshort-wchar -O2 -c bootloader/main.c -o "$OUT/loader.o"
+lld-link /subsystem:efi_application /entry:efi_main /nodefaultlib /machine:arm64 /out:"$OUT/esp/EFI/BOOT/BOOTAA64.EFI" "$OUT/loader.o"
+"$LLVM_BIN/llvm-readobj" --file-headers "$OUT/esp/EFI/BOOT/BOOTAA64.EFI" | head -20
+
+# Keep the test disk's /BIN in step with the freshly built user programs (host-only, needs mtools and the disk image).
+FS_DISK="$OUT/virtio-fs.img"
+if [[ -f "$FS_DISK" ]] && command -v mcopy >/dev/null; then
+  OFFSET=1048576
+  mmd -i "$FS_DISK@@$OFFSET" ::/BIN 2>/dev/null || true
+  mmd -i "$FS_DISK@@$OFFSET" ::/ETC 2>/dev/null || true
+  mcopy -i "$FS_DISK@@$OFFSET" -o user/etc/test.sh ::/ETC/TEST.SH
+  for prog in init hello evil spin echo cat ls wc mkdir rm cp grep head pwd tail sort uniq touch mv tee find tr cut seq basename dirname sed sleep uptime diff nc host fetch httpd update sh; do mcopy -i "$FS_DISK@@$OFFSET" -o "$OUT/user/$prog.elf" "::/BIN/${(U)prog}.ELF"; done
+fi

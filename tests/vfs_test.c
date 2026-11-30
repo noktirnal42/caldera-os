@@ -1,0 +1,293 @@
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../kernel/vfs.h"
+
+/* ---- an in-memory filesystem standing in for FAT ---- */
+typedef struct { char path[CALDERA_PATH_MAX]; int used, is_dir; UINT8 *data; UINT32 size; } node;
+static node fsn[32];
+static node *find(const char *p) { for (int i = 0; i < 32; ++i) if (fsn[i].used && !strcmp(fsn[i].path, p)) return &fsn[i]; return 0; }
+static const char *parent_of(const char *p, char *buf) { strcpy(buf, p); char *s = strrchr(buf, '/'); if (s == buf) buf[1] = 0; else *s = 0; return buf; }
+static int fs_stat(void *c, const char *p, caldera_vfs_stat *st) { (void)c; if (!strcmp(p, "/")) { st->size = 0; st->is_dir = 1; return 0; } node *n = find(p); if (!n) return CALDERA_E_NOENT; st->size = n->size; st->is_dir = n->is_dir; return 0; }
+static int fs_read(void *c, const char *p, UINT64 off, void *b, UINT32 len, UINT32 *done) { (void)c; node *n = find(p); if (!n) return CALDERA_E_NOENT; *done = 0; if (off >= n->size) return 0; UINT32 k = n->size - (UINT32)off < len ? n->size - (UINT32)off : len; memcpy(b, n->data + off, k); *done = k; return 0; }
+static int fs_write(void *c, const char *p, UINT64 off, const void *d, UINT32 len, UINT32 *done) {
+    (void)c; node *n = find(p); if (!n) return CALDERA_E_NOENT; if (n->is_dir) return CALDERA_E_ISDIR;
+    if (off + len > 60000) return CALDERA_E_NOSPC;
+    if (off > n->size) memset(n->data + n->size, 0, off - n->size);               /* a hole reads as zeros */
+    memcpy(n->data + off, d, len); if (off + len > n->size) n->size = (UINT32)(off + len); *done = len; return 0;
+}
+static int fs_create(void *c, const char *p) { (void)c; node *n = find(p); if (n) { if (n->is_dir) return CALDERA_E_ISDIR; n->size = 0; return 0; }
+    char pb[CALDERA_PATH_MAX]; parent_of(p, pb); if (strcmp(pb, "/") && !(find(pb) && find(pb)->is_dir)) return CALDERA_E_NOENT;
+    for (int i = 0; i < 32; ++i) if (!fsn[i].used) { fsn[i].used = 1; fsn[i].is_dir = 0; fsn[i].size = 0; strcpy(fsn[i].path, p); if (!fsn[i].data) fsn[i].data = malloc(60000); return 0; }
+    return CALDERA_E_NOSPC; }
+static int fs_mkdir(void *c, const char *p) { (void)c; if (find(p)) return CALDERA_E_EXIST; int r = fs_create(c, p); if (r) return r; find(p)->is_dir = 1; return 0; }
+static int fs_remove(void *c, const char *p) { (void)c; node *n = find(p); if (!n) return CALDERA_E_NOENT;
+    if (n->is_dir) for (int i = 0; i < 32; ++i) if (fsn[i].used) { char pb[CALDERA_PATH_MAX]; if (!strcmp(parent_of(fsn[i].path, pb), p)) return CALDERA_E_INVAL; }
+    n->used = 0; return 0; }
+static int fs_readdir(void *c, const char *d, UINT32 idx, caldera_vfs_dirent *o) { (void)c; UINT32 k = 0;
+    for (int i = 0; i < 32; ++i) if (fsn[i].used) { char pb[CALDERA_PATH_MAX]; if (!strcmp(parent_of(fsn[i].path, pb), d)) { if (k++ == idx) { strcpy(o->name, strrchr(fsn[i].path, '/') + 1); o->size = fsn[i].size; o->is_dir = fsn[i].is_dir; return 1; } } }
+    return 0; }
+
+static char console[4096]; static UINT32 console_len;
+static void con(void *c, const char *t, UINT32 n) { (void)c; memcpy(console + console_len, t, n); console_len += n; }
+static const void *woken[64]; static int woken_n;
+static void wk(void *c, const void *key) { (void)c; if (woken_n < 64) woken[woken_n++] = key; }
+
+static caldera_vfs vfs;
+static void fresh(void) {
+    for (int i = 0; i < 32; ++i) { fsn[i].used = 0; fsn[i].size = 0; }
+    caldera_vfs_ops ops = { 0, fs_stat, fs_read, fs_write, fs_create, fs_mkdir, fs_remove, fs_readdir };
+    caldera_vfs_init(&vfs, &ops, con, wk, 0);
+    console_len = 0; woken_n = 0;
+}
+
+static int rd(caldera_fdtable *t, int fd, void *b, UINT32 n) { const void *k = 0; return caldera_vfs_read(&vfs, t, fd, b, n, &k); }
+static int wr(caldera_fdtable *t, int fd, const void *b, UINT32 n) { const void *k = 0; return caldera_vfs_write(&vfs, t, fd, b, n, &k); }
+
+static void test_std_and_open(void) {
+    fresh();
+    caldera_fdtable t; assert(caldera_fdtable_std(&vfs, &t) == 0);
+    assert(wr(&t, 1, "hello ", 6) == 6 && wr(&t, 2, "world", 5) == 5 && console_len == 11 && !memcmp(console, "hello world", 11));   /* stdout and stderr both reach the console */
+    char b[8]; assert(rd(&t, 0, b, 8) == 0);                                          /* no input device: end of file */
+    assert(wr(&t, 0, "x", 1) == 1);                                                   /* the console descriptors are read/write */
+    assert(caldera_vfs_objects_in_use(&vfs) == 1);
+    caldera_vfs_close(&vfs, &t, 1); assert(wr(&t, 1, "x", 1) == CALDERA_E_BADHANDLE && wr(&t, 2, "y", 1) == 1);           /* closing one descriptor leaves the others */
+    caldera_fdtable_close_all(&vfs, &t); assert(caldera_vfs_objects_in_use(&vfs) == 0);
+
+    /* open: creation, errors, flags */
+    caldera_fdtable_init(&t);
+    assert(caldera_vfs_open(&vfs, &t, "/nope", CALDERA_O_RDONLY) == CALDERA_E_NOENT);
+    assert(caldera_vfs_open(&vfs, &t, "relative", CALDERA_O_RDONLY) == CALDERA_E_INVAL && caldera_vfs_open(&vfs, &t, 0, 0) == CALDERA_E_INVAL);
+    char longp[300]; memset(longp, 'a', 299); longp[0] = '/'; longp[299] = 0;
+    assert(caldera_vfs_open(&vfs, &t, longp, CALDERA_O_CREAT | CALDERA_O_WRONLY) == CALDERA_E_NAMETOOLONG);
+    assert(caldera_vfs_open(&vfs, &t, "/f", 3) == CALDERA_E_INVAL);                   /* the access mode 3 does not exist */
+    int fd = caldera_vfs_open(&vfs, &t, "/f", CALDERA_O_CREAT | CALDERA_O_RDWR);
+    assert(fd == 0 && find("/f"));
+    assert(caldera_vfs_open(&vfs, &t, "/f", CALDERA_O_CREAT | CALDERA_O_EXCL | CALDERA_O_RDWR) == CALDERA_E_EXIST);
+    assert(caldera_vfs_open(&vfs, &t, "/f", CALDERA_O_RDONLY | CALDERA_O_DIRECTORY) == CALDERA_E_NOTDIR);
+    assert(caldera_vfs_open(&vfs, &t, "/nodir/f", CALDERA_O_CREAT | CALDERA_O_RDWR) == CALDERA_E_NOENT);
+    assert(caldera_vfs_mkdir(&vfs, "/d") == 0 && caldera_vfs_mkdir(&vfs, "/d") == CALDERA_E_EXIST && caldera_vfs_mkdir(&vfs, "rel") == CALDERA_E_INVAL && caldera_vfs_mkdir(&vfs, "/x/y") == CALDERA_E_NOENT);
+    assert(caldera_vfs_open(&vfs, &t, "/d", CALDERA_O_WRONLY) == CALDERA_E_ISDIR && caldera_vfs_open(&vfs, &t, "/d", CALDERA_O_RDONLY | CALDERA_O_TRUNC) == CALDERA_E_ISDIR);
+    assert(caldera_vfs_open(&vfs, &t, "/d/inner", CALDERA_O_CREAT | CALDERA_O_WRONLY) == 1);
+    /* the per-process table limit and the system object pool */
+    int n = 2; while (caldera_vfs_open(&vfs, &t, "/f", CALDERA_O_RDONLY) >= 0) ++n;
+    assert(n == (int)CALDERA_MAX_FDS && caldera_vfs_open(&vfs, &t, "/f", CALDERA_O_RDONLY) == CALDERA_E_MFILE);
+    caldera_fdtable_close_all(&vfs, &t);
+    caldera_fdtable many[5]; int opened = 0;
+    for (int i = 0; i < 5; ++i) { caldera_fdtable_init(&many[i]); for (int k = 0; k < 16; ++k) { int r = caldera_vfs_open(&vfs, &many[i], "/f", CALDERA_O_RDONLY); if (r >= 0) ++opened; else { assert(r == CALDERA_E_MFILE); break; } } }
+    assert(opened == (int)CALDERA_VFS_OBJECTS);                                       /* the pool is shared by every process */
+    for (int i = 0; i < 5; ++i) caldera_fdtable_close_all(&vfs, &many[i]);
+    assert(caldera_vfs_objects_in_use(&vfs) == 0);
+}
+
+static void test_files(void) {
+    fresh();
+    caldera_fdtable t; caldera_fdtable_init(&t);
+    int fd = caldera_vfs_open(&vfs, &t, "/data", CALDERA_O_CREAT | CALDERA_O_RDWR);
+    assert(wr(&t, fd, "0123456789", 10) == 10 && caldera_vfs_lseek(&vfs, &t, fd, 0, CALDERA_SEEK_CUR) == 10);
+    char b[32];
+    assert(rd(&t, fd, b, 5) == 0);                                                     /* the offset is at the end */
+    assert(caldera_vfs_lseek(&vfs, &t, fd, 2, CALDERA_SEEK_SET) == 2 && rd(&t, fd, b, 3) == 3 && !memcmp(b, "234", 3));
+    assert(caldera_vfs_lseek(&vfs, &t, fd, -2, CALDERA_SEEK_CUR) == 3 && caldera_vfs_lseek(&vfs, &t, fd, -4, CALDERA_SEEK_END) == 6 && rd(&t, fd, b, 32) == 4 && !memcmp(b, "6789", 4));
+    assert(caldera_vfs_lseek(&vfs, &t, fd, -1, CALDERA_SEEK_SET) == CALDERA_E_INVAL && caldera_vfs_lseek(&vfs, &t, fd, -11, CALDERA_SEEK_END) == CALDERA_E_INVAL);
+    assert(caldera_vfs_lseek(&vfs, &t, fd, 0, 7) == CALDERA_E_INVAL && caldera_vfs_lseek(&vfs, &t, fd, 0x7FFFFFFFFFFFFFFFll, CALDERA_SEEK_CUR) == CALDERA_E_INVAL);
+    assert(caldera_vfs_lseek(&vfs, &t, fd, 20, CALDERA_SEEK_SET) == 20 && wr(&t, fd, "Z", 1) == 1);     /* writing past the end leaves a hole of zeros */
+    caldera_vfs_stat st; assert(caldera_vfs_fstat(&vfs, &t, fd, &st) == 0 && st.size == 21 && !st.is_dir);
+    caldera_vfs_lseek(&vfs, &t, fd, 10, CALDERA_SEEK_SET); assert(rd(&t, fd, b, 10) == 10 && b[0] == 0 && b[9] == 0);
+    assert(wr(&t, 9, "x", 1) == CALDERA_E_BADHANDLE && rd(&t, -1, b, 1) == CALDERA_E_BADHANDLE && caldera_vfs_close(&vfs, &t, 9) == CALDERA_E_BADHANDLE);
+    assert(wr(&t, fd, 0, 5) == CALDERA_E_FAULT && rd(&t, fd, 0, 5) == CALDERA_E_FAULT && wr(&t, fd, 0, 0) == 0);
+    /* access modes are enforced */
+    int ro = caldera_vfs_open(&vfs, &t, "/data", CALDERA_O_RDONLY), wo = caldera_vfs_open(&vfs, &t, "/data", CALDERA_O_WRONLY);
+    assert(wr(&t, ro, "x", 1) == CALDERA_E_PERM && rd(&t, wo, b, 1) == CALDERA_E_PERM && rd(&t, ro, b, 4) == 4 && !memcmp(b, "0123", 4));
+    /* O_TRUNC empties; O_APPEND always writes at the end, wherever the offset is */
+    int tr = caldera_vfs_open(&vfs, &t, "/data", CALDERA_O_WRONLY | CALDERA_O_TRUNC);
+    assert(caldera_vfs_fstat(&vfs, &t, tr, &st) == 0 && st.size == 0);
+    int ap = caldera_vfs_open(&vfs, &t, "/data", CALDERA_O_WRONLY | CALDERA_O_APPEND);
+    assert(wr(&t, ap, "abc", 3) == 3 && caldera_vfs_lseek(&vfs, &t, ap, 0, CALDERA_SEEK_SET) == 0 && wr(&t, ap, "def", 3) == 3);
+    assert(find("/data")->size == 6 && !memcmp(find("/data")->data, "abcdef", 6));
+    int rdonly_trunc = caldera_vfs_open(&vfs, &t, "/data", CALDERA_O_RDONLY | CALDERA_O_TRUNC);   /* O_TRUNC does not apply to read-only opens */
+    assert(rdonly_trunc >= 0 && find("/data")->size == 6);
+    caldera_fdtable_close_all(&vfs, &t);
+
+    /* an error from the filesystem passes through, and a failed write does not move the offset */
+    caldera_fdtable_init(&t);
+    fd = caldera_vfs_open(&vfs, &t, "/big", CALDERA_O_CREAT | CALDERA_O_RDWR);
+    static char chunk[50000]; memset(chunk, 1, sizeof chunk);
+    assert(wr(&t, fd, chunk, sizeof chunk) == (int)sizeof chunk);
+    assert(wr(&t, fd, chunk, sizeof chunk) == CALDERA_E_NOSPC && caldera_vfs_lseek(&vfs, &t, fd, 0, CALDERA_SEEK_CUR) == (INT64)sizeof chunk);
+    caldera_fdtable_close_all(&vfs, &t);
+}
+
+static void test_dirs(void) {
+    fresh();
+    caldera_fdtable t; caldera_fdtable_init(&t);
+    assert(caldera_vfs_mkdir(&vfs, "/etc") == 0);
+    for (int i = 0; i < 5; ++i) { char p[32]; snprintf(p, sizeof p, "/etc/f%d", i); caldera_vfs_close(&vfs, &t, caldera_vfs_open(&vfs, &t, p, CALDERA_O_CREAT | CALDERA_O_WRONLY)); }
+    int d = caldera_vfs_open(&vfs, &t, "/etc", CALDERA_O_RDONLY | CALDERA_O_DIRECTORY);
+    assert(d >= 0);
+    caldera_vfs_dirent e; int seen = 0;
+    while (caldera_vfs_readdir(&vfs, &t, d, &e) == 1) { assert(e.name[0] == 'f'); seen |= 1 << (e.name[1] - '0'); }
+    assert(seen == 31 && caldera_vfs_readdir(&vfs, &t, d, &e) == 0);                   /* five entries, then the end, and it stays at the end */
+    char b[4]; assert(rd(&t, d, b, 4) == CALDERA_E_ISDIR && wr(&t, d, "x", 1) == CALDERA_E_ISDIR && caldera_vfs_lseek(&vfs, &t, d, 0, 0) == CALDERA_E_ISDIR);
+    int f = caldera_vfs_open(&vfs, &t, "/etc/f0", CALDERA_O_RDONLY);
+    assert(caldera_vfs_readdir(&vfs, &t, f, &e) == CALDERA_E_NOTDIR && caldera_vfs_readdir(&vfs, &t, 15, &e) == CALDERA_E_BADHANDLE && caldera_vfs_readdir(&vfs, &t, d, 0) == CALDERA_E_FAULT);
+    caldera_vfs_stat st; assert(caldera_vfs_fstat(&vfs, &t, d, &st) == 0 && st.is_dir);
+    assert(caldera_vfs_stat_path(&vfs, "/etc", &st) == 0 && st.is_dir && caldera_vfs_stat_path(&vfs, "/", &st) == 0 && st.is_dir && caldera_vfs_stat_path(&vfs, "/zz", &st) == CALDERA_E_NOENT && caldera_vfs_stat_path(&vfs, "rel", &st) == CALDERA_E_INVAL);
+    assert(caldera_vfs_unlink(&vfs, "/etc") == CALDERA_E_INVAL);                       /* not empty */
+    assert(caldera_vfs_unlink(&vfs, "/") == CALDERA_E_INVAL && caldera_vfs_unlink(&vfs, "rel") == CALDERA_E_INVAL && caldera_vfs_unlink(&vfs, "/zz") == CALDERA_E_NOENT);
+    for (int i = 0; i < 5; ++i) { char p[32]; snprintf(p, sizeof p, "/etc/f%d", i); assert(caldera_vfs_unlink(&vfs, p) == 0); }
+    assert(caldera_vfs_unlink(&vfs, "/etc") == 0);
+    caldera_fdtable_close_all(&vfs, &t);
+}
+
+static void test_pipes(void) {
+    fresh();
+    caldera_fdtable t; caldera_fdtable_init(&t);
+    int fds[2];
+    assert(caldera_vfs_make_pipe(&vfs, &t, fds) == 0 && fds[0] == 0 && fds[1] == 1);
+    char b[8000]; const void *key = 0;
+    assert(caldera_vfs_read(&vfs, &t, fds[0], b, 10, &key) == CALDERA_E_AGAIN && key != 0);   /* empty with a live writer: sleep on the key */
+    const void *pipe_key = key; woken_n = 0;
+    assert(wr(&t, fds[1], "hello", 5) == 5 && woken_n == 1 && woken[0] == pipe_key);          /* the waker is told */
+    assert(rd(&t, fds[0], b, 3) == 3 && !memcmp(b, "hel", 3) && rd(&t, fds[0], b, 10) == 2 && !memcmp(b, "lo", 2));
+    assert(wr(&t, fds[0], "x", 1) == CALDERA_E_PERM && rd(&t, fds[1], b, 1) == CALDERA_E_PERM);   /* each end does one thing */
+    /* a full pipe blocks the writer until the reader makes room; data wraps around the ring intact */
+    static char big[9000]; for (UINT32 i = 0; i < sizeof big; ++i) big[i] = (char)(i * 5);
+    assert(wr(&t, fds[1], big, 4000) == 4000 && wr(&t, fds[1], big + 4000, 200) == 96);       /* only 96 bytes still fit */
+    key = 0; assert(caldera_vfs_write(&vfs, &t, fds[1], big, 10, &key) == CALDERA_E_AGAIN && key == pipe_key);
+    static char out[CALDERA_VFS_PIPE_BYTES + 100]; assert(rd(&t, fds[0], out, 3000) == 3000 && !memcmp(out, big, 3000));
+    assert(wr(&t, fds[1], big + 4096, 3000) == 3000);                                          /* room again: this write wraps the buffer */
+    assert(rd(&t, fds[0], out, 8000) == 1096 + 3000 && !memcmp(out, big + 3000, 1096) && !memcmp(out + 1096, big + 4096, 3000));
+    /* end of file: only when every writer is gone, and only after the data is drained */
+    wr(&t, fds[1], "tail", 4);
+    caldera_vfs_close(&vfs, &t, fds[1]);
+    assert(rd(&t, fds[0], b, 10) == 4 && rd(&t, fds[0], b, 10) == 0 && rd(&t, fds[0], b, 10) == 0);
+    caldera_vfs_close(&vfs, &t, fds[0]);
+    assert(caldera_vfs_objects_in_use(&vfs) == 0);
+    /* a pipe whose reader is gone: writing is an error, not a hang */
+    assert(caldera_vfs_make_pipe(&vfs, &t, fds) == 0);
+    caldera_vfs_close(&vfs, &t, fds[0]);
+    assert(wr(&t, fds[1], "x", 1) == CALDERA_E_PIPE);
+    caldera_fdtable_close_all(&vfs, &t);
+
+    /* shared ends: a pipe survives until the LAST holder of an end closes it */
+    assert(caldera_vfs_make_pipe(&vfs, &t, fds) == 0);
+    caldera_fdtable child; caldera_fdtable_inherit(&vfs, &child, &t, CALDERA_MAX_FDS);
+    caldera_vfs_close(&vfs, &t, fds[1]);                                                       /* the parent closes its write end */
+    key = 0; assert(caldera_vfs_read(&vfs, &t, fds[0], b, 1, &key) == CALDERA_E_AGAIN);        /* ...but the child still holds one: no EOF yet */
+    assert(wr(&child, fds[1], "from child", 10) == 10 && rd(&t, fds[0], b, 20) == 10);
+    woken_n = 0; caldera_vfs_close(&vfs, &child, fds[1]);
+    assert(woken_n >= 1 && rd(&t, fds[0], b, 20) == 0);                                         /* now it is end of file, and blocked readers were woken */
+    caldera_fdtable_close_all(&vfs, &child); caldera_fdtable_close_all(&vfs, &t);
+    assert(caldera_vfs_objects_in_use(&vfs) == 0);
+    /* the pipe table is finite and slots are recycled */
+    for (int round = 0; round < 40; ++round) { assert(caldera_vfs_make_pipe(&vfs, &t, fds) == 0); caldera_fdtable_close_all(&vfs, &t); }
+    caldera_fdtable tt[5]; int made = 0;
+    for (int i = 0; i < 5; ++i) { caldera_fdtable_init(&tt[i]); for (int k = 0; k < 4; ++k) { int pf[2]; int r = caldera_vfs_make_pipe(&vfs, &tt[i], pf); if (r == 0) ++made; else { assert(r == CALDERA_E_MFILE); break; } } }
+    assert(made == (int)CALDERA_VFS_PIPES);
+    for (int i = 0; i < 5; ++i) caldera_fdtable_close_all(&vfs, &tt[i]);
+    assert(caldera_vfs_objects_in_use(&vfs) == 0);
+}
+
+static void test_dup_and_inherit(void) {
+    fresh();
+    caldera_fdtable t; caldera_fdtable_init(&t);
+    int fd = caldera_vfs_open(&vfs, &t, "/shared", CALDERA_O_CREAT | CALDERA_O_RDWR);
+    assert(wr(&t, fd, "0123456789", 10) == 10);
+    /* dup2 shares one offset: a read through one descriptor moves the other */
+    assert(caldera_vfs_dup2(&vfs, &t, fd, 7) == 7 && caldera_vfs_lseek(&vfs, &t, fd, 2, CALDERA_SEEK_SET) == 2);
+    char b[8]; assert(rd(&t, 7, b, 3) == 3 && !memcmp(b, "234", 3) && caldera_vfs_lseek(&vfs, &t, fd, 0, CALDERA_SEEK_CUR) == 5);
+    assert(caldera_vfs_dup2(&vfs, &t, fd, fd) == fd && caldera_vfs_dup2(&vfs, &t, 9, 3) == CALDERA_E_BADHANDLE && caldera_vfs_dup2(&vfs, &t, fd, 16) == CALDERA_E_BADHANDLE && caldera_vfs_dup2(&vfs, &t, fd, -1) == CALDERA_E_BADHANDLE);
+    caldera_vfs_close(&vfs, &t, fd); assert(rd(&t, 7, b, 2) == 2 && !memcmp(b, "56", 2));     /* the object lives while any descriptor does */
+    assert(caldera_vfs_objects_in_use(&vfs) == 1);
+    /* dup2 onto an open descriptor closes it first: here it releases the last write end, producing end-of-file */
+    int p[2]; assert(caldera_vfs_make_pipe(&vfs, &t, p) == 0);
+    int other = caldera_vfs_open(&vfs, &t, "/shared", CALDERA_O_RDONLY);
+    caldera_vfs_dup2(&vfs, &t, other, p[1]);
+    assert(rd(&t, p[0], b, 4) == 0);                                                           /* nobody holds the write end any more */
+    /* the redirect trick a shell uses: point stdout at a file, run something, restore */
+    fresh(); caldera_fdtable sh; caldera_fdtable_std(&vfs, &sh);
+    int saved = caldera_vfs_dup2(&vfs, &sh, 1, 10);
+    int out = caldera_vfs_open(&vfs, &sh, "/out.txt", CALDERA_O_CREAT | CALDERA_O_WRONLY | CALDERA_O_TRUNC);
+    caldera_vfs_dup2(&vfs, &sh, out, 1); caldera_vfs_close(&vfs, &sh, out);
+    caldera_fdtable child; caldera_fdtable_inherit(&vfs, &child, &sh, 3);                           /* what spawn does: only stdin, stdout and stderr */
+    wr(&child, 1, "child output\n", 13);
+    caldera_fdtable_close_all(&vfs, &child);
+    caldera_vfs_dup2(&vfs, &sh, saved, 1); caldera_vfs_close(&vfs, &sh, saved);
+    wr(&sh, 1, "back on the console\n", 20);
+    assert(find("/out.txt") && find("/out.txt")->size == 13 && !memcmp(find("/out.txt")->data, "child output\n", 13));
+    assert(console_len == 20 && !memcmp(console, "back on the console\n", 20));
+    caldera_fdtable_close_all(&vfs, &sh);
+    assert(caldera_vfs_objects_in_use(&vfs) == 0);
+}
+
+/* A random mix of operations over several tables: reference counts must stay consistent and nothing may leak. */
+static UINT64 rng = 0xD1B54A32D192ED03ull;
+static UINT64 rnd(void) { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; return rng; }
+static void invariants(caldera_fdtable *ts, int n) {
+    UINT32 refs[CALDERA_VFS_OBJECTS] = {0};
+    for (int i = 0; i < n; ++i) for (UINT32 k = 0; k < CALDERA_MAX_FDS; ++k) if (ts[i].obj[k] >= 0) { assert(ts[i].obj[k] < (int)CALDERA_VFS_OBJECTS); ++refs[ts[i].obj[k]]; }
+    for (UINT32 o = 0; o < CALDERA_VFS_OBJECTS; ++o) { assert(vfs.objects[o].refs == refs[o]); assert((vfs.objects[o].kind == VFS_FREE) == (refs[o] == 0)); }
+    for (UINT32 p = 0; p < CALDERA_VFS_PIPES; ++p) {                                          /* pipe end counts match the open pipe objects */
+        UINT32 r = 0, w = 0;
+        for (UINT32 o = 0; o < CALDERA_VFS_OBJECTS; ++o) if (vfs.objects[o].kind != VFS_FREE && vfs.objects[o].pipe == (int)p) { if (vfs.objects[o].kind == VFS_PIPE_READ) ++r; else if (vfs.objects[o].kind == VFS_PIPE_WRITE) ++w; }
+        if (vfs.pipes[p].in_use) { assert(vfs.pipes[p].readers == r && vfs.pipes[p].writers == w); assert(vfs.pipes[p].count <= CALDERA_VFS_PIPE_BYTES); } else assert(r == 0 && w == 0);
+    }
+}
+static void test_inherit_count(void) {
+    /* Only the requested descriptors are shared. This is what lets `echo | wc` end: wc must not hold the write end of its own stdin. */
+    fresh();
+    caldera_fdtable parent, child; caldera_fdtable_std(&vfs, &parent);
+    int p[2]; assert(caldera_vfs_make_pipe(&vfs, &parent, p) == 0 && p[0] == 3 && p[1] == 4);
+    assert(caldera_fdtable_inherit(&vfs, &child, &parent, 3) == 0);
+    assert(child.obj[0] >= 0 && child.obj[1] >= 0 && child.obj[2] >= 0 && child.obj[3] == -1 && child.obj[4] == -1);
+    caldera_vfs_close(&vfs, &parent, p[1]);                                                  /* the parent drops the write end... */
+    char b[4]; const void *k;
+    assert(caldera_vfs_read(&vfs, &parent, p[0], b, 4, &k) == 0);                            /* ...and the reader sees end of file at once */
+    caldera_fdtable all; assert(caldera_fdtable_inherit(&vfs, &all, &parent, 999) == 0 && all.obj[3] == parent.obj[3]);   /* counts are clamped */
+    caldera_fdtable_close_all(&vfs, &all); caldera_fdtable_close_all(&vfs, &child); caldera_fdtable_close_all(&vfs, &parent);
+    assert(caldera_vfs_objects_in_use(&vfs) == 0);
+}
+
+static void test_stress(void) {
+    fresh();
+    caldera_fdtable ts[4]; caldera_fdtable_std(&vfs, &ts[0]);
+    for (int i = 1; i < 4; ++i) caldera_fdtable_init(&ts[i]);
+    caldera_vfs_mkdir(&vfs, "/s");
+    char buf[600]; const void *k;
+    for (int iter = 0; iter < 200000; ++iter) {
+        int a = (int)(rnd() % 4), fd = (int)(rnd() % 18) - 1, fd2 = (int)(rnd() % 17);
+        switch (rnd() % 12) {
+        case 0: { char p[32]; snprintf(p, sizeof p, "/s/f%d", (int)(rnd() % 6)); caldera_vfs_open(&vfs, &ts[a], p, (UINT32)(rnd() % 3) | (rnd() & 1 ? CALDERA_O_CREAT : 0) | (rnd() % 5 == 0 ? CALDERA_O_TRUNC : 0) | (rnd() % 5 == 0 ? CALDERA_O_APPEND : 0)); break; }
+        case 1: caldera_vfs_close(&vfs, &ts[a], fd); break;
+        case 2: { int p[2]; caldera_vfs_make_pipe(&vfs, &ts[a], p); break; }
+        case 3: caldera_vfs_dup2(&vfs, &ts[a], fd, fd2); break;
+        case 4: { int b = (int)(rnd() % 4); if (b != a) { caldera_fdtable_close_all(&vfs, &ts[b]); caldera_fdtable_inherit(&vfs, &ts[b], &ts[a], rnd() % 2 ? 3 : CALDERA_MAX_FDS); } break; }
+        case 5: case 6: k = 0; caldera_vfs_read(&vfs, &ts[a], fd, buf, (UINT32)(rnd() % 600), &k); break;
+        case 7: case 8: k = 0; caldera_vfs_write(&vfs, &ts[a], fd, buf, (UINT32)(rnd() % 600), &k); break;
+        case 9: caldera_vfs_lseek(&vfs, &ts[a], fd, (INT64)(rnd() % 100) - 20, (int)(rnd() % 3)); break;
+        case 10: { caldera_vfs_dirent e; caldera_vfs_readdir(&vfs, &ts[a], fd, &e); break; }
+        case 11: { int b = (int)(rnd() % 4); if (rnd() % 3 == 0) caldera_fdtable_close_all(&vfs, &ts[b]); break; }
+        }
+        if (iter % 97 == 0) invariants(ts, 4);
+        if (console_len > 3000) console_len = 0;
+        if (woken_n > 60) woken_n = 0;
+    }
+    invariants(ts, 4);
+    for (int i = 0; i < 4; ++i) caldera_fdtable_close_all(&vfs, &ts[i]);
+    assert(caldera_vfs_objects_in_use(&vfs) == 0);
+    for (UINT32 p = 0; p < CALDERA_VFS_PIPES; ++p) assert(!vfs.pipes[p].in_use);
+}
+
+int main(void) {
+    test_std_and_open();
+    test_files();
+    test_dirs();
+    test_pipes();
+    test_dup_and_inherit();
+    test_inherit_count();
+    test_stress();
+    puts("VFS tests passed");
+    return 0;
+}

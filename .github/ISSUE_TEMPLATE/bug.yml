@@ -1,0 +1,15 @@
+name: Bug report
+description: Something in Caldera does not behave as documented
+labels: ["bug"]
+body:
+  - type: input
+    attributes: { label: Caldera version / commit, description: "`uptime` banner or `git rev-parse --short HEAD`" }
+    validations: { required: true }
+  - type: dropdown
+    attributes: { label: Where did you run it, options: ["QEMU ARM64", "VirtualBox", "Real hardware", "Other"] }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: What happened, description: "Include the console output. Mention if it happens every time." }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: What you expected }

@@ -1,0 +1,13 @@
+# build products and scratch
+build/
+work/
+outputs/
+*.img
+*.o
+*.elf
+*.efi
+.DS_Store
+# local tool state
+.claude/
+*.log
+.build/

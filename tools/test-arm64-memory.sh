@@ -1,0 +1,115 @@
+#!/bin/zsh
+set -euo pipefail
+ROOT_DIR="${0:A:h}/.."
+cd "$ROOT_DIR"
+mkdir -p build/tests
+clang -std=c11 -Wall -Wextra -Werror tests/arm64_memory_test.c kernel/arch/aarch64/memory.c -o build/tests/arm64_memory_test
+build/tests/arm64_memory_test
+clang -std=c11 -Wall -Wextra -Werror tests/arm64_framebuffer_test.c kernel/arch/aarch64/framebuffer.c -o build/tests/arm64_framebuffer_test
+build/tests/arm64_framebuffer_test
+clang -std=c11 -Wall -Wextra -Werror tests/ipc_test.c kernel/ipc.c kernel/lock.c -o build/tests/ipc_test
+build/tests/ipc_test
+clang -std=c11 -Wall -Wextra -Werror tests/exception_test.c kernel/arch/aarch64/exception.c -o build/tests/exception_test
+build/tests/exception_test
+clang -std=c11 -Wall -Wextra -Werror tests/pmm_test.c kernel/arch/aarch64/pmm.c kernel/lock.c -o build/tests/pmm_test
+build/tests/pmm_test
+clang -std=c11 -Wall -Wextra -Werror tests/pagetable_test.c kernel/arch/aarch64/pagetable.c -o build/tests/pagetable_test
+build/tests/pagetable_test
+clang -std=c11 -Wall -Wextra -Werror tests/heap_test.c kernel/arch/aarch64/heap.c kernel/arch/aarch64/pmm.c kernel/lock.c -o build/tests/heap_test
+build/tests/heap_test
+clang -std=c11 -Wall -Wextra -Werror tests/sched_policy_test.c kernel/arch/aarch64/sched_policy.c -o build/tests/sched_policy_test
+build/tests/sched_policy_test
+clang -std=c11 -Wall -Wextra -Werror tests/lock_test.c kernel/lock.c -o build/tests/lock_test
+build/tests/lock_test
+clang -std=c11 -Wall -Wextra -Werror tests/lock_balance_test.c kernel/arch/aarch64/heap.c kernel/arch/aarch64/pmm.c kernel/ipc.c kernel/lock.c -o build/tests/lock_balance_test
+build/tests/lock_balance_test
+clang -std=c11 -Wall -Wextra -Werror -Wno-gnu-statement-expression tests/process_test.c kernel/elf.c kernel/vfs.c kernel/path.c kernel/arch/aarch64/process.c kernel/arch/aarch64/pagetable.c kernel/arch/aarch64/pmm.c kernel/ipc.c kernel/lock.c -o build/tests/process_test
+build/tests/process_test
+clang -std=c11 -Wall -Wextra -Werror tests/virtio_blk_test.c kernel/arch/aarch64/virtio_blk.c kernel/arch/aarch64/virtio.c kernel/arch/aarch64/pmm.c kernel/lock.c -o build/tests/virtio_blk_test
+build/tests/virtio_blk_test
+clang -std=c11 -Wall -Wextra -Werror tests/gpt_test.c kernel/gpt.c kernel/blockdev.c -o build/tests/gpt_test
+build/tests/gpt_test
+zsh tools/test-fat.sh
+clang -std=c11 -Wall -Wextra -Werror -Wno-unused-function tests/net_test.c kernel/net.c -o build/tests/net_test
+build/tests/net_test
+clang -std=c11 -Wall -Wextra -Werror tests/virtio_net_test.c kernel/arch/aarch64/virtio_net.c kernel/arch/aarch64/virtio.c kernel/arch/aarch64/pmm.c kernel/lock.c -o build/tests/virtio_net_test
+build/tests/virtio_net_test
+clang -std=c11 -Wall -Wextra -Werror tests/http_test.c kernel/http.c -o build/tests/http_test
+build/tests/http_test
+clang -std=c11 -Wall -Wextra -Werror tests/elf_test.c kernel/elf.c -o build/tests/elf_test
+build/tests/elf_test
+clang -std=c11 -Wall -Wextra -Werror tests/vfs_test.c kernel/vfs.c -o build/tests/vfs_test
+build/tests/vfs_test
+clang -std=c11 -Wall -Wextra -Werror tests/path_test.c kernel/path.c -o build/tests/path_test
+build/tests/path_test
+clang -std=c11 -Wall -Wextra -Werror tests/tty_test.c kernel/tty.c -o build/tests/tty_test
+build/tests/tty_test
+clang -std=c11 -Wall -Wextra -Werror tests/sha256_test.c kernel/crypto/sha256.c -o build/tests/sha256_test
+build/tests/sha256_test > build/tests/sha256.out
+tail -1 build/tests/sha256.out
+python3 -I - <<'PY'
+import hashlib
+buf = bytes((i * 131 + 17) & 255 for i in range(300))
+bad = [l for l in open("build/tests/sha256.out") if l.startswith("len ") and hashlib.sha256(buf[:int(l.split()[1])]).hexdigest() != l.split()[2]]
+assert not bad, bad
+print("sha256 agrees with Python hashlib on", sum(1 for l in open("build/tests/sha256.out") if l.startswith("len ")), "lengths")
+PY
+clang -std=c11 -Wall -Wextra -Werror tests/manifest_test.c kernel/update_manifest.c -o build/tests/manifest_test
+build/tests/manifest_test
+clang -std=c11 -Wall -Wextra -Werror tests/chacha_test.c kernel/crypto/chacha20poly1305.c -o build/tests/chacha_test
+build/tests/chacha_test > build/tests/chacha.out
+tail -1 build/tests/chacha.out
+python3 -I - <<'PY'
+from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+key = bytes((i * 7 + 3) & 255 for i in range(32)); nonce = bytes((i * 5 + 1) & 255 for i in range(12))
+buf = bytes((i * 13 + 5) & 255 for i in range(300)); aad = bytes((i * 3 + 9) & 255 for i in range(40))
+n = 0
+for l in open("build/tests/chacha.out"):
+    if l.startswith("aead "):
+        _, ln, al, ct, tag = l.split(); ln = int(ln); al = int(al)
+        want = ChaCha20Poly1305(key).encrypt(nonce, buf[:ln], aad[:al])
+        assert want == (bytes.fromhex(ct) if ct != "-" else b"") + bytes.fromhex(tag), (ln, al)
+        n += 1
+print("chacha20-poly1305 agrees with Python cryptography on", n, "cases")
+PY
+clang -std=c11 -Wall -Wextra -Werror tests/x25519_test.c kernel/crypto/x25519.c -o build/tests/x25519_test
+build/tests/x25519_test > build/tests/x25519.out
+tail -1 build/tests/x25519.out
+python3 -I - <<'PY'
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+from cryptography.hazmat.primitives import serialization as S
+peer = X25519PrivateKey.from_private_bytes(bytes((i * 29 + 11) & 255 for i in range(32))).public_key()
+n = 0
+for l in open("build/tests/x25519.out"):
+    t = l.split()
+    if len(t) == 4 and t[0] == "x25519":
+        k = X25519PrivateKey.from_private_bytes(bytes.fromhex(t[1]))
+        assert k.public_key().public_bytes(S.Encoding.Raw, S.PublicFormat.Raw).hex() == t[2] and k.exchange(peer).hex() == t[3], t
+        n += 1
+print("x25519 agrees with Python cryptography on", n, "key pairs")
+PY
+clang -std=c11 -Wall -Wextra -Werror tests/sha512_test.c kernel/crypto/sha512.c -o build/tests/sha512_test
+build/tests/sha512_test > build/tests/sha512.out
+tail -1 build/tests/sha512.out
+clang -std=c11 -Wall -Wextra -Werror tests/ed25519_test.c kernel/crypto/ed25519.c kernel/crypto/sha512.c -o build/tests/ed25519_test
+build/tests/ed25519_test > build/tests/ed25519.out
+tail -1 build/tests/ed25519.out
+python3 -I - <<'PY'
+import hashlib
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives import serialization as S
+buf = bytes((i * 131 + 17) & 255 for i in range(400))
+for l in open("build/tests/sha512.out"):
+    if l.startswith("len "): _, k, h = l.split(); assert hashlib.sha512(buf[:int(k)]).hexdigest() == h
+n = 0
+for l in open("build/tests/ed25519.out"):
+    t = l.split()
+    if len(t) == 4 and t[0] == "ed25519":
+        k = int(t[1]); seed = bytes((i * 11 + k * 17 + 3) & 255 for i in range(32)); msg = bytes((i * 7 + k) & 255 for i in range(k * 8))
+        key = Ed25519PrivateKey.from_private_bytes(seed)
+        assert key.public_key().public_bytes(S.Encoding.Raw, S.PublicFormat.Raw).hex() == t[2] and key.sign(msg).hex() == t[3], k
+        n += 1
+print("sha512 agrees with hashlib; ed25519 agrees with Python cryptography on", n, "keys/signatures")
+PY
+clang -std=c11 -Wall -Wextra -Werror tests/gfx_test.c kernel/gfx/gfx.c kernel/gfx/desktop.c kernel/gfx/wallpaper.c -o build/tests/gfx_test
+build/tests/gfx_test

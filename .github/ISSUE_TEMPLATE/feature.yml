@@ -1,0 +1,9 @@
+name: Feature request
+description: Propose something Caldera should do
+labels: ["enhancement"]
+body:
+  - type: textarea
+    attributes: { label: The problem you want solved }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: What you imagine, description: "Commands, windows, files — whatever you picture." }

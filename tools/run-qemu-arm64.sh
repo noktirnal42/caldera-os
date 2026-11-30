@@ -1,0 +1,35 @@
+#!/bin/zsh
+set -euo pipefail
+ROOT_DIR="${0:A:h}/.."
+OUT="$ROOT_DIR/build/arm64"
+FIRMWARE="${QEMU_SHARE:-/opt/homebrew/opt/qemu/share/qemu}"
+test -f "$OUT/esp/EFI/BOOT/BOOTAA64.EFI"
+VIRTIO_ARGS=()
+if [[ -f "$OUT/virtio-rw.img" && -f "$OUT/virtio-ro.img" ]]; then
+  # Modern (v2) virtio-mmio transports; snapshot=on keeps the host images pristine, writes go to a temporary file.
+  VIRTIO_ARGS=(-global virtio-mmio.force-legacy=false
+    -drive if=none,id=vrw,format=raw,file="$OUT/virtio-rw.img",snapshot=on -device virtio-blk-device,drive=vrw
+    -drive if=none,id=vro,format=raw,file="$OUT/virtio-ro.img",readonly=on -device virtio-blk-device,drive=vro)
+  # A partitioned FAT32 disk for the filesystem test. CALDERA_FS_IMAGE overrides the file and CALDERA_FS_PERSIST=1 keeps the
+  # guest's writes (otherwise snapshot=on discards them) so the result can be inspected on the host with mtools.
+  FS_IMAGE="${CALDERA_FS_IMAGE:-$OUT/virtio-fs.img}"
+  FS_SNAPSHOT=on
+  [[ -n "${CALDERA_FS_PERSIST:-}" ]] && FS_SNAPSHOT=off
+  if [[ -f "$FS_IMAGE" ]]; then
+    VIRTIO_ARGS+=(-drive if=none,id=vfs,format=raw,file="$FS_IMAGE",snapshot=$FS_SNAPSHOT
+                  -device virtio-blk-device,drive=vfs)
+  fi
+fi
+# A virtio network device on QEMU's user-mode network (guest 10.0.2.15, gateway and host 10.0.2.2, DNS 10.0.2.3).
+# CALDERA_HOSTFWD=HOSTPORT forwards 127.0.0.1:HOSTPORT on the host to port 8080 of the guest (for the web-server test).
+NETDEV=user,id=vnet0
+[[ -n "${CALDERA_HOSTFWD:-}" ]] && NETDEV="user,id=vnet0,hostfwd=tcp:127.0.0.1:${CALDERA_HOSTFWD}-:8080"
+NET_ARGS=(-global virtio-mmio.force-legacy=false -netdev "$NETDEV" -device virtio-net-device,netdev=vnet0)
+# CALDERA_MONITOR=/path/to/socket exposes the QEMU monitor (used by tools/screenshot-arm64.sh)
+MONITOR_ARGS=(-monitor none)
+[[ -n "${CALDERA_MONITOR:-}" ]] && MONITOR_ARGS=(-monitor "unix:$CALDERA_MONITOR,server,nowait")
+exec qemu-system-aarch64 "${VIRTIO_ARGS[@]}" "${NET_ARGS[@]}" -machine virt,gic-version=2 -cpu cortex-a72 -m 512M \
+  -drive if=pflash,format=raw,readonly=on,file="$FIRMWARE/edk2-aarch64-code.fd" \
+  -drive format=raw,file=fat:rw:"$OUT/esp",if=none,id=esp \
+  -device virtio-blk-pci,drive=esp -device ramfb \
+  -serial stdio "${MONITOR_ARGS[@]}" -display "${CALDERA_DISPLAY:-none}"

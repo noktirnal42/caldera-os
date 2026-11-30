@@ -1,0 +1,12 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  host-tests:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install llvm qemu mtools
+      - name: Host test suite
+        run: zsh tools/test-arm64-memory.sh
+      - name: Build the kernel and user programs
+        run: zsh tools/build-arm64.sh

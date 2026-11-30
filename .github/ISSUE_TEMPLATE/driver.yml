@@ -1,0 +1,9 @@
+name: Hardware / driver request
+description: A device Caldera should support
+labels: ["area:drivers"]
+body:
+  - type: input
+    attributes: { label: Device (make, model, USB/PCI ids) }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: What you need it to do }

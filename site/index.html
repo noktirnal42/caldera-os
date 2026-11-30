@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Caldera OS</title>
+<style>
+:root{--obsidian:#101214;--basalt:#25292B;--ash:#72777A;--fumarole:#E9ECE8;--ember:#FF6A2A;--magma:#FFB14A;--mineral:#A9D7C5}
+*{box-sizing:border-box}body{margin:0;background:var(--obsidian);color:var(--fumarole);font:17px/1.55 system-ui,sans-serif}
+main{max-width:46rem;margin:0 auto;padding:4rem 1.25rem}
+h1{font-size:clamp(2rem,6vw,3.4rem);letter-spacing:.28em;text-transform:uppercase;margin:0 0 .4rem}
+.line{color:var(--magma);letter-spacing:.06em;margin:0 0 2.5rem}
+section{background:var(--basalt);border-left:3px solid var(--ember);padding:1.1rem 1.4rem;margin:1.2rem 0}
+h2{margin:.1rem 0 .4rem;font-size:1.05rem;letter-spacing:.12em;text-transform:uppercase;color:var(--mineral)}
+code{background:var(--obsidian);padding:.1rem .35rem}a{color:var(--magma)}small{color:var(--ash)}
+</style></head><body><main>
+<h1>Caldera</h1><p class="line">A desktop with depth.</p>
+<section><h2>The look</h2><img src="img/desktop.png" alt="The Caldera desktop preview, rendered by the kernel and captured from QEMU" style="width:100%;height:auto;display:block;border:1px solid #3A3F42"><small>Rendered by the kernel and captured from QEMU. A static preview of the design language, not yet a window system. <a href="img/moodboard.png">The design moodboard</a> is the target.</small></section>
+<section><h2>What it is</h2>A from-scratch operating system with its own kernel, executable format, network stack, update system and (soon) desktop. Not Linux, not a distribution.</section>
+<section><h2>Where it is today</h2>Boots on ARM64 UEFI under QEMU. Preemptive kernel, user mode, FAT32, a shell with control flow, about thirty tools, TCP/UDP sockets, an HTTP client and web server. <small>No desktop yet; no real hardware yet.</small></section>
+<section><h2>Follow along</h2>Source, issues, the roadmap and the wiki live on <a href="https://github.com/noktirnal42/caldera-os">GitHub</a>. Updates, remote login (Tether) and the desktop are next.</section>
+</main></body></html>

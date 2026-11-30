@@ -1,0 +1,86 @@
+# Caldera OS roadmap: what a "stock" desktop OS needs, and where Caldera is
+
+Goal (set 2026-11-30): a complete, working, modern OS with the features and bundled apps people get stock with Ubuntu, Debian, Windows or macOS. This file is the honest inventory. Status is what has been built **and verified**, not what is planned.
+
+Legend: **Done** built and tested; **Partial** works for a narrow case; **Not started**.
+Everything below runs only on QEMU's ARM64 `virt` machine today. Nothing has run on VirtualBox or real hardware.
+
+## 1. Kernel and platform
+| Area | Status | Notes |
+|---|---|---|
+| UEFI boot, ARM64, GPT disk image | Done | QEMU only; no installer or recovery partitions yet |
+| Exceptions, interrupts (GICv2), timers | Done | one CPU; no GICv3, no device tree/ACPI discovery |
+| Physical memory, page tables, W^X, heap | Done | identity map only; no higher-half kernel, no swap, no demand paging, no memory-mapped files |
+| Scheduler | Partial | preemptive round-robin, 8 tasks; no priorities, no SMP, no real-time classes |
+| Locking, sleep/block with timeout | Partial | IRQ-masking locks (single CPU); no sleeping mutex, no SMP spinlocks |
+| User mode (EL0), syscalls, capability IPC | Partial | 32 syscalls (process, files, directories, cwd, pipes, IPC, time, sleep, sockets), 16 descriptors and 8 IPC handles per process, 2 MiB address space |
+| Process model | Partial | static ELF64 executables loaded from the FAT disk; `spawn`/`wait`, argv, stdio inheritance, a process table, capability inheritance with no escalation, orphan reaping, fault containment. Still missing: fork, signals, user threads, shared memory, dynamic linking, environment variables, a larger address space (one 2 MiB window), job control |
+| Power management, suspend, SMP | Not started | |
+| Security model (users, permissions, sandboxing, secure boot, disk encryption) | Not started | capabilities exist at the IPC level only |
+
+## 2. Storage and filesystems
+| Area | Status | Notes |
+|---|---|---|
+| Block layer, virtio-blk, GPT | Done | interrupt-driven; no NVMe, SATA/AHCI, USB mass storage |
+| FAT32 read/write | Done | no journal, ASCII creation; verified against mtools |
+| A native journaling filesystem (ext4/APFS/NTFS class) | Not started | |
+| VFS layer, file descriptors, pipes | Partial | per-process descriptor tables over shared open-file objects (shared offsets on dup/inherit), files, directories, console, blocking pipes; one mounted volume only, no mount table, no device files, no permissions or symlinks |
+| Disk encryption, snapshots, quotas | Not started | |
+
+## 3. Networking
+| Area | Status | Notes |
+|---|---|---|
+| virtio-net, ARP, IPv4, ICMP, UDP, DHCP, DNS (A), TCP | Done | verified against QEMU's DHCP/DNS and the host's TCP/UDP; no fragmentation, no congestion control |
+| HTTP/1.1 client (plain HTTP) | Done | kernel parser plus a user program `fetch` (GET, chunked, -o file);  Content-Length, chunked, read-until-close; no redirects, compression, keep-alive or TLS; verified against a real Python server |
+| TLS 1.3, certificate validation, trust store | Not started | needed for almost everything on today's internet |
+| IPv6, mDNS/DNS-SD, NTP, DHCPv6, firewall, routing table | Not started | |
+| Wi-Fi, Bluetooth, Ethernet drivers for real NICs | Not started | Wi-Fi needs vendor firmware and a full 802.11 + WPA stack |
+| Sockets API for applications | Partial | descriptors from `socket`: TCP client and server (`connect`, `listen`/`accept` with one waiting connection, read/write/close) and UDP (`bind`, `sendto`, `recvfrom`) with per-socket timeouts, gated by a network right; 8 sockets system-wide. Still missing: a real accept backlog, `select`/poll, non-blocking mode, socket options, IPv6, raw sockets, per-process limits |
+| Remote login (Tether, `docs/TETHER.md`), VPN, remote desktop | Not started | design written; SHA-256/512, HMAC, ChaCha20-Poly1305, X25519 and Ed25519 are done (RFC vectors + Python cross-checks); HKDF, a random source, the handshake, `poll` and a pty are still needed |
+
+## 4. Hardware drivers
+| Area | Status | Notes |
+|---|---|---|
+| virtio: block, net | Done | gpu, sound, input, console not started |
+| PCIe enumeration, MSI | Not started | |
+| USB (xHCI, hubs, HID, mass storage, audio class) | Not started | prerequisite for real keyboards, mice, printers, SDR dongles |
+| Graphics: framebuffer only | Partial | no GPU acceleration, no 3D, no video decode, no mode setting |
+| Audio, camera, touch, sensors, battery, backlight | Not started | |
+| Printers and scanners (IPP/eSCL for the OfficeJet Pro 8025e) | Not started | needs HTTP (this step), mDNS, raster rendering |
+
+## 5. Graphical shell and desktop
+| Area | Status | Notes |
+|---|---|---|
+| 2D drawing library and a static desktop preview | Partial | `kernel/gfx/` (clipped fills, blends, rings, text in an original 5x7 font) drawing the Caldera scene on the UEFI framebuffer; composed after the moodboard in `docs/design/caldera-moodboard.png` (the design target): geothermal wallpaper, top bar, Vault/Field/Climate sample windows, command dock; verified by a host test (fuzzed with canaries) and a real QEMU screendump (`tools/screenshot-arm64.sh`). It is a picture: no window system, no compositor, no input devices, no GPU |
+| Compositor, window manager, input handling | Not started | design language ("Strata", "Vault", "Field", "Climate") is specified, nothing is implemented beyond a boot-time test image |
+| Fonts, text shaping and rendering, internationalisation, input methods | Not started | |
+| Toolkit / app framework (and the planned Swift SDK) | Not started | |
+| Notifications, settings, lock screen, accessibility (screen reader, magnifier) | Not started | |
+| Installer, first-run setup, package manager, app store | Not started | |
+| Updates | Partial | `update check/apply/status/rollback/auto`: signed-manifest design (`docs/UPDATES.md`), SHA-256 verification, staged apply with journal and rollback, manual and automatic modes over plain HTTP; signed manifests (Ed25519) required when `/ETC/UPDATE.KEY` is installed; **no HTTPS/GitHub direct pull (no TLS), no key rotation, user-space files only (no kernel/boot-loader updates)** |
+
+## 6. Stock applications
+| App class | Status |
+|---|---|
+| Terminal and shell, core command-line tools (coreutils, grep, ssh, curl) | Partial | a shell (pipes, redirection, `&&`/`||`, variables, scripts, interactive mode over the UART with line editing) and thirty-one utilities (`update nc host fetch httpd sleep uptime` and `echo cat ls wc mkdir rm cp grep head pwd tail sort uniq touch mv tee find tr cut seq basename dirname sed diff`); control flow (`if`/`elif`/`else`, `while`, `for`, `break`/`continue`, `test`/`[`, integer `let`) plus `$(...)` command substitution and `*`/`?` globbing, but no functions, `case`, background jobs, history, `awk`, `patch`, `ssh`; no graphical terminal |
+| File manager | Not started |
+| Web browser (an engine is a multi-year project by itself; porting WebKit/Chromium/Gecko needs most of sections 1-5 first) | Not started |
+| Text editor, office suite, PDF viewer, image viewer, media player | Not started |
+| Mail, calendar, contacts, messaging | Not started |
+| Settings, system monitor, calculator, screenshot, backup | Not started |
+| Developer tools: compiler/toolchain, debugger, package build system | Not started (the planned Codex, Claude and OpenCode desktop apps are Electron/native apps and need a browser-class runtime) |
+
+## 7. Why this is a long road, honestly
+A general-purpose OS is the product of many layers that each took large teams years: the kernel, drivers for thousands of devices, a filesystem, a network stack with security, a GPU stack, a UI toolkit, and applications. The fastest credible path is not to rewrite everything but to reach a point where mature open-source software can run: a POSIX-style process model and libc, a VFS, sockets, an ELF loader, and then port existing userland (a shell, coreutils, a C library such as musl, networking and TLS libraries) and eventually a browser engine. That is the ordering below.
+
+## 8. Dependency-ordered next steps
+1. **Network completeness:** HTTP client (done, plain HTTP), TLS 1.3 with certificate validation, mDNS, IPv6; sockets as a user-space service.
+2. **Process model:** (spawn, wait and an ELF loader are done) remaining: file-descriptor syscalls and a VFS, pipes, shared memory, signals, user threads, a larger address space, argv and environment.
+3. **A fuller libc** (the small one exists: strings, memory, `printf`; port musl next), a shell with pipelines and scripts, more coreutils, then a native filesystem.
+4. **Device foundations:** device tree/ACPI, PCIe, GICv3, interrupt-driven virtio-net, USB (xHCI + HID + mass storage), virtio-gpu/sound/input.
+5. **Graphics stack:** a compositor, fonts and text rendering, an app toolkit, window management, the desktop shell.
+6. **Applications:** file manager, terminal, editor, settings; then the browser engine port; then media, office and mail.
+7. **Hardware targets:** VirtualBox/PCI transports, then real ARM64 hardware (the hardware choice decides drivers).
+8. **System services:** users and permissions, updates, package manager, installer, backup, power management, SMP.
+
+Progress against this file is updated in `MILESTONES.md` and `CHANGELOG.md` as work lands.

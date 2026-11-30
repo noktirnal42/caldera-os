@@ -1,0 +1,9 @@
+Caldera OS
+Copyright 2026 The Caldera OS contributors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party notes:
+- kernel/crypto/x25519.c and kernel/crypto/ed25519.c follow the compact field-arithmetic construction of TweetNaCl (public domain); the curve constants were recomputed, not copied.
+- The bitmap font in kernel/gfx/font5x7.h is original artwork (tools/make-font.py).
+- docs/design/caldera-moodboard.png is design artwork created for this project.
