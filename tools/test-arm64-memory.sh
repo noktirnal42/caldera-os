@@ -113,3 +113,19 @@ print("sha512 agrees with hashlib; ed25519 agrees with Python cryptography on", 
 PY
 clang -std=c11 -Wall -Wextra -Werror tests/gfx_test.c kernel/gfx/gfx.c kernel/gfx/desktop.c kernel/gfx/wallpaper.c -o build/tests/gfx_test
 build/tests/gfx_test
+clang -std=c11 -Wall -Wextra -Werror tests/hkdf_test.c kernel/crypto/hkdf.c kernel/crypto/sha256.c -o build/tests/hkdf_test
+build/tests/hkdf_test > build/tests/hkdf.out
+tail -1 build/tests/hkdf.out
+python3 -I - <<'PY'
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from cryptography.hazmat.primitives import hashes
+n = 0
+for l in open("build/tests/hkdf.out"):
+    t = l.split()
+    if len(t) == 7 and t[0] == "hkdf":
+        k, ikl, sal, infl, ol = map(int, t[1:6])
+        ik = bytes((i * 7 + k) & 255 for i in range(ikl)); sa = bytes((i * 3 + k) & 255 for i in range(sal)) or None; inf = bytes((i * 5 + k) & 255 for i in range(infl))
+        assert HKDF(algorithm=hashes.SHA256(), length=ol, salt=sa, info=inf).derive(ik).hex() == t[6], k
+        n += 1
+print("hkdf agrees with Python cryptography on", n, "cases")
+PY

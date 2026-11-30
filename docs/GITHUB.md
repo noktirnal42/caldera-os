@@ -9,4 +9,4 @@
 | CI | `.github/workflows/ci.yml` runs the host test suite; a boot test needs QEMU + edk2 and runs on macOS runners. |
 | Releases and updates | tags `vX.Y.Z` trigger `release.yml` (see `docs/UPDATES.md`). |
 
-**Nothing has been pushed yet.** Creating the repository, enabling Pages and the wiki are outward-facing steps that need the owner's decision on name, visibility and licence (see `HANDOFF.md`).
+**Published:** https://github.com/noktirnal42/caldera-os (public, Apache-2.0). Issues are enabled with forms, labels (`area:*`, `design-target`, `needs-verification`) and four milestones seeded from the roadmap order; `main` forbids force-pushes and deletion and requires linear history; the marketing site is deployed by `.github/workflows/pages.yml` to https://noktirnal42.github.io/caldera-os/ . **The wiki still needs its first page created once in the web UI** (GitHub cannot create the wiki repository through the API); after that, push `docs/wiki/*` into `caldera-os.wiki.git`.
