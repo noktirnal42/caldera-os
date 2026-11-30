@@ -30,6 +30,15 @@ static int alloc_fd(const caldera_fdtable *t, int from) {
     return CALDERA_E_MFILE;
 }
 
+static void pty_put(caldera_vfs_pty *y, UINT8 b) { if (y->count < CALDERA_VFS_PTY_OUT) { y->out[(y->head + y->count) % CALDERA_VFS_PTY_OUT] = b; ++y->count; } }
+static void pty_echo(void *ctx, const char *s, UINT32 n) { caldera_vfs_pty *y = ctx; for (UINT32 i = 0; i < n; ++i) pty_put(y, (UINT8)s[i]); }
+static void pty_try_signal(caldera_vfs_pty *y) {
+    if (!y->intr_pending) return;
+    if (!y->vfs || !y->vfs->signal || !y->fg_pid) { y->intr_pending = 0; return; }
+    if (y->vfs->signal(y->vfs->hook_ctx, y->owner_pid, y->fg_pid)) y->intr_pending = 0;   /* otherwise the target is busy in the kernel: tried again on the next pty operation */
+}
+static void pty_intr(void *ctx) { caldera_vfs_pty *y = ctx; if (y->fg_pid) { y->intr_pending = 1; pty_try_signal(y); } }
+
 /* Drop one reference; the last one releases the object and, for a pipe end, tells the other end. */
 static void release(caldera_vfs *v, int o) {
     caldera_vfs_object *ob = &v->objects[o];
@@ -39,6 +48,12 @@ static void release(caldera_vfs *v, int o) {
         if (ob->kind == VFS_PIPE_READ) --p->readers; else --p->writers;
         if (!p->readers && !p->writers) p->in_use = 0;
         wake(v, p);                                            /* readers see end-of-file, writers see a broken pipe */
+    }
+    if (ob->kind == VFS_PTY_MASTER || ob->kind == VFS_PTY_SLAVE) {
+        caldera_vfs_pty *y = &v->ptys[ob->pipe];
+        if (ob->kind == VFS_PTY_MASTER) --y->masters; else --y->slaves;
+        if (!y->masters && !y->slaves) y->in_use = 0;
+        wake(v, y->out); wake(v, &y->head); wake(v, &y->tty);      /* the other end sees end of file or a broken pipe */
     }
     if (ob->kind == VFS_SOCKET && v->sock_close) v->sock_close(v->hook_ctx, ob->pipe);
     ob->kind = VFS_FREE;
@@ -145,6 +160,23 @@ int caldera_vfs_read(caldera_vfs *v, caldera_fdtable *t, int fd, void *buf, UINT
         if (r == CALDERA_E_AGAIN && key) *key = v->sock_key;
         return r;
     }
+    if (o->kind == VFS_PTY_MASTER) {
+        caldera_vfs_pty *y = &v->ptys[o->pipe];
+        pty_try_signal(y);
+        if (y->count == 0) { if (y->slaves == 0) return 0; if (key) *key = y->out; return CALDERA_E_AGAIN; }
+        UINT32 n = y->count < length ? y->count : length;
+        UINT8 *out = buf;
+        for (UINT32 i = 0; i < n; ++i) out[i] = y->out[(y->head + i) % CALDERA_VFS_PTY_OUT];
+        y->head = (y->head + n) % CALDERA_VFS_PTY_OUT; y->count -= n;
+        wake(v, &y->head);
+        return (int)n;
+    }
+    if (o->kind == VFS_PTY_SLAVE) {
+        caldera_vfs_pty *y = &v->ptys[o->pipe];
+        int r = caldera_tty_read(&y->tty, buf, length);
+        if (r < 0) { if (y->masters == 0) return 0; if (key) *key = &y->tty; return CALDERA_E_AGAIN; }
+        return r;
+    }
     if (o->kind == VFS_DIR) return CALDERA_E_ISDIR;
     if (o->kind == VFS_PIPE_WRITE || (o->kind == VFS_FILE && (o->flags & CALDERA_O_ACCMODE) == CALDERA_O_WRONLY)) return CALDERA_E_PERM;
     if (o->kind == VFS_PIPE_READ) {
@@ -178,6 +210,29 @@ int caldera_vfs_write(caldera_vfs *v, caldera_fdtable *t, int fd, const void *da
         int r = v->sock_write(v->hook_ctx, o->pipe, data, length);
         if (r == CALDERA_E_AGAIN && key) *key = v->sock_key;
         return r;
+    }
+    if (o->kind == VFS_PTY_MASTER) {
+        caldera_vfs_pty *y = &v->ptys[o->pipe];
+        if (y->slaves == 0) return CALDERA_E_PIPE;
+        const UINT8 *in = data;
+        for (UINT32 i = 0; i < length; ++i) caldera_tty_input(&y->tty, in[i]);   /* line editing, echo and Ctrl-C happen here */
+        wake(v, &y->tty); wake(v, y->out);
+        pty_try_signal(y);
+        return (int)length;
+    }
+    if (o->kind == VFS_PTY_SLAVE) {
+        caldera_vfs_pty *y = &v->ptys[o->pipe];
+        if (y->masters == 0) return CALDERA_E_PIPE;
+        const UINT8 *in = data; UINT32 used = 0;
+        for (; used < length; ++used) {
+            UINT32 need = in[used] == '\n' ? 2 : 1;
+            if (CALDERA_VFS_PTY_OUT - y->count < need) break;
+            if (need == 2) pty_put(y, '\r');
+            pty_put(y, in[used]);
+        }
+        if (used == 0 && length) { if (key) *key = &y->head; return CALDERA_E_AGAIN; }
+        wake(v, y->out);
+        return (int)used;
     }
     if (o->kind == VFS_DIR) return CALDERA_E_ISDIR;
     if (o->kind == VFS_PIPE_READ || (o->kind == VFS_FILE && (o->flags & CALDERA_O_ACCMODE) == CALDERA_O_RDONLY)) return CALDERA_E_PERM;
@@ -322,10 +377,61 @@ UINT32 caldera_vfs_poll_ready(caldera_vfs *v, caldera_fdtable *t, int fd, UINT32
         if (p->readers == 0) r |= CALDERA_POLLERR;
         else if ((events & CALDERA_POLLOUT) && p->count < CALDERA_VFS_PIPE_BYTES) r |= CALDERA_POLLOUT;
         break; }
+    case VFS_PTY_MASTER: {
+        pty_try_signal(&v->ptys[o->pipe]);                                   /* a retry for an interrupt that found its target busy */
+        const caldera_vfs_pty *y = &v->ptys[o->pipe];
+        if (y->slaves == 0) r |= CALDERA_POLLHUP;
+        if ((events & CALDERA_POLLIN) && (y->count > 0 || y->slaves == 0)) r |= CALDERA_POLLIN;
+        if ((events & CALDERA_POLLOUT) && y->slaves > 0) r |= CALDERA_POLLOUT;
+        break; }
+    case VFS_PTY_SLAVE: {
+        const caldera_vfs_pty *y = &v->ptys[o->pipe];
+        if (y->masters == 0) r |= CALDERA_POLLHUP;
+        if ((events & CALDERA_POLLIN) && (caldera_tty_ready(&y->tty) || y->masters == 0)) r |= CALDERA_POLLIN;
+        if ((events & CALDERA_POLLOUT) && y->masters > 0 && y->count < CALDERA_VFS_PTY_OUT - 1) r |= CALDERA_POLLOUT;
+        break; }
     case VFS_SOCKET:
         r = v->sock_ready ? (UINT32)v->sock_ready(v->hook_ctx, o->pipe, events) : events & (CALDERA_POLLIN | CALDERA_POLLOUT);
         break;
     default: r = CALDERA_POLLNVAL;
     }
     return r;
+}
+
+void caldera_vfs_set_signal_hook(caldera_vfs *v, int (*signal)(void *, UINT32, UINT32)) { v->signal = signal; }
+
+int caldera_vfs_openpty(caldera_vfs *v, caldera_fdtable *t, int fds[2]) {
+    if (!v || !t || !fds) return CALDERA_E_INVAL;
+    int idx = -1;
+    for (UINT32 i = 0; i < CALDERA_VFS_PTYS; ++i) if (!v->ptys[i].in_use) { idx = (int)i; break; }
+    if (idx < 0) return CALDERA_E_NOSPC;
+    int fm = alloc_fd(t, 0);
+    if (fm < 0) return fm;
+    int fs = alloc_fd(t, fm + 1);
+    if (fs < 0) return fs;
+    int om = alloc_object(v);
+    if (om < 0) return om;
+    v->objects[om].kind = VFS_PTY_MASTER;                              /* claimed before the next allocation */
+    int os = alloc_object(v);
+    if (os < 0) { v->objects[om].kind = VFS_FREE; return os; }
+    caldera_vfs_pty *y = &v->ptys[idx];
+    zero(y, sizeof *y);
+    y->in_use = 1; y->masters = y->slaves = 1; y->vfs = v;
+    caldera_tty_init(&y->tty, pty_echo, y);
+    caldera_tty_set_intr(&y->tty, pty_intr, y);
+    v->objects[om].pipe = idx; v->objects[om].flags = CALDERA_O_RDWR;
+    v->objects[os].kind = VFS_PTY_SLAVE; v->objects[os].pipe = idx; v->objects[os].flags = CALDERA_O_RDWR;
+    t->obj[fm] = om; t->obj[fs] = os;
+    fds[0] = fm; fds[1] = fs;
+    return 0;
+}
+
+int caldera_vfs_pty_setfg(caldera_vfs *v, caldera_fdtable *t, int slave_fd, UINT32 owner_pid, UINT32 pid) {
+    caldera_vfs_object *o = get(v, t, slave_fd);
+    if (!o) return CALDERA_E_BADHANDLE;
+    if (o->kind != VFS_PTY_SLAVE) return CALDERA_E_INVAL;
+    caldera_vfs_pty *y = &v->ptys[o->pipe];
+    y->fg_pid = pid; y->owner_pid = owner_pid;
+    if (!pid) y->intr_pending = 0;
+    return 0;
 }

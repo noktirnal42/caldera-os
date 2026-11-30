@@ -324,12 +324,68 @@ static void test_poll(void) {
     caldera_vfs_set_ready_hooks(&vfs, 0, 0);
 }
 
+static int sig_calls, sig_result = 1; static UINT32 sig_owner, sig_target;
+static int sig_hook(void *c, UINT32 owner, UINT32 target) { (void)c; ++sig_calls; sig_owner = owner; sig_target = target; return sig_result; }
+static void test_pty(void) {
+    fresh();
+    caldera_fdtable t; caldera_fdtable_init(&t);
+    int fds[2]; const void *k = 0; char b[64];
+    assert(caldera_vfs_openpty(&vfs, &t, fds) == 0 && fds[0] != fds[1]);
+    int m = fds[0], sl = fds[1];
+    assert(caldera_vfs_read(&vfs, &t, sl, b, 8, &k) == CALDERA_E_AGAIN && caldera_vfs_read(&vfs, &t, m, b, 8, &k) == CALDERA_E_AGAIN);
+    /* master -> slave through the line discipline, with echo back to the master (a backspace removes the previous character) */
+    assert(caldera_vfs_write(&vfs, &t, m, "ls\b-l\r", 7, &k) == 7);
+    int n = caldera_vfs_read(&vfs, &t, sl, b, 32, &k); assert(n == 4 && !memcmp(b, "l-l\n", 4));
+    n = caldera_vfs_read(&vfs, &t, m, b, 64, &k); assert(n > 0 && !memcmp(b, "ls\b \b-l\r\n", 11 < n ? 11 : n));       /* the echo, including the erase and CR LF */
+    /* slave -> master, newline becomes CR LF */
+    assert(caldera_vfs_write(&vfs, &t, sl, "hi\nthere", 8, &k) == 8);
+    n = caldera_vfs_read(&vfs, &t, m, b, 64, &k); if (n != 9) fprintf(stderr, "n=%d\n", n); assert(n == 9 && !memcmp(b, "hi\r\nthere", 9));
+    /* a full output buffer blocks the slave writer; reading the master frees room */
+    static UINT8 big[CALDERA_VFS_PTY_OUT * 2]; memset(big, 'x', sizeof big);
+    int w = caldera_vfs_write(&vfs, &t, sl, big, sizeof big, &k); assert(w == (int)CALDERA_VFS_PTY_OUT);
+    assert(caldera_vfs_write(&vfs, &t, sl, "y", 1, &k) == CALDERA_E_AGAIN);
+    assert(caldera_vfs_poll_ready(&vfs, &t, sl, CALDERA_POLLOUT) == 0 && caldera_vfs_poll_ready(&vfs, &t, m, CALDERA_POLLIN) == CALDERA_POLLIN);
+    static UINT8 sink[CALDERA_VFS_PTY_OUT]; assert(caldera_vfs_read(&vfs, &t, m, sink, sizeof sink, &k) == (int)CALDERA_VFS_PTY_OUT);
+    assert(caldera_vfs_poll_ready(&vfs, &t, sl, CALDERA_POLLOUT) == CALDERA_POLLOUT);
+    /* Ctrl-D is end of file for the slave */
+    caldera_vfs_write(&vfs, &t, m, "\x04", 1, &k); assert(caldera_vfs_read(&vfs, &t, sl, b, 8, &k) == 0);
+    /* Ctrl-C: nothing without a foreground process; with one, the hook runs with owner and target; a busy target is retried */
+    caldera_vfs_set_signal_hook(&vfs, sig_hook);
+    caldera_vfs_write(&vfs, &t, m, "abc\x03", 4, &k); assert(sig_calls == 0);
+    assert(caldera_vfs_read(&vfs, &t, sl, b, 8, &k) == CALDERA_E_AGAIN);                 /* the half-typed line was abandoned */
+    assert(caldera_vfs_pty_setfg(&vfs, &t, sl, 5, 9) == 0 && caldera_vfs_pty_setfg(&vfs, &t, m, 5, 9) == CALDERA_E_INVAL && caldera_vfs_pty_setfg(&vfs, &t, 12, 5, 9) == CALDERA_E_BADHANDLE);
+    caldera_vfs_write(&vfs, &t, m, "\x03", 1, &k); assert(sig_calls == 1 && sig_owner == 5 && sig_target == 9);
+    sig_result = 0; caldera_vfs_write(&vfs, &t, m, "\x03", 1, &k); int c0 = sig_calls; assert(c0 >= 2);      /* target busy in the kernel: stays pending */
+    caldera_vfs_poll_ready(&vfs, &t, m, CALDERA_POLLIN); assert(sig_calls > c0);                          /* poll retried it */
+    c0 = sig_calls; caldera_vfs_read(&vfs, &t, m, sink, sizeof sink, &k); assert(sig_calls > c0);       /* and so did a read */
+    sig_result = 1; c0 = sig_calls; caldera_vfs_poll_ready(&vfs, &t, m, CALDERA_POLLIN); assert(sig_calls == c0 + 1);   /* delivered */
+    caldera_vfs_read(&vfs, &t, m, sink, sizeof sink, &k); caldera_vfs_poll_ready(&vfs, &t, m, CALDERA_POLLIN); assert(sig_calls == c0 + 1);   /* once only */
+    assert(caldera_vfs_pty_setfg(&vfs, &t, sl, 5, 0) == 0); c0 = sig_calls; caldera_vfs_write(&vfs, &t, m, "\x03", 1, &k); assert(sig_calls == c0);
+    caldera_vfs_set_signal_hook(&vfs, 0);
+    /* hang-up: closing the slave ends the master's reads (after the data); closing the master ends the slave's */
+    caldera_vfs_write(&vfs, &t, sl, "bye", 3, &k);
+    assert(caldera_vfs_close(&vfs, &t, sl) == 0);
+    assert(caldera_vfs_poll_ready(&vfs, &t, m, CALDERA_POLLIN) == (CALDERA_POLLIN | CALDERA_POLLHUP));
+    n = caldera_vfs_read(&vfs, &t, m, sink, sizeof sink, &k); assert(n > 0); assert(caldera_vfs_read(&vfs, &t, m, sink, 8, &k) == 0);
+    assert(caldera_vfs_write(&vfs, &t, m, "x", 1, &k) == CALDERA_E_PIPE);
+    caldera_vfs_close(&vfs, &t, m);
+    /* the other direction, and the pool is released */
+    for (int round = 0; round < 3 * (int)CALDERA_VFS_PTYS; ++round) { assert(caldera_vfs_openpty(&vfs, &t, fds) == 0); caldera_vfs_close(&vfs, &t, fds[0]);
+        assert(caldera_vfs_read(&vfs, &t, fds[1], b, 8, &k) == 0 && caldera_vfs_write(&vfs, &t, fds[1], "x", 1, &k) == CALDERA_E_PIPE); caldera_vfs_close(&vfs, &t, fds[1]); }
+    int all[CALDERA_VFS_PTYS][2];
+    for (UINT32 i = 0; i < CALDERA_VFS_PTYS; ++i) { int r = caldera_vfs_openpty(&vfs, &t, all[i]); if (r) fprintf(stderr, "openpty %u -> %d\n", i, r); assert(r == 0); }
+    int extra[2]; assert(caldera_vfs_openpty(&vfs, &t, extra) == CALDERA_E_NOSPC);                       /* the pool is finite and says so */
+    caldera_fdtable_close_all(&vfs, &t);
+    assert(caldera_vfs_objects_in_use(&vfs) == 0);
+}
+
 int main(void) {
     test_std_and_open();
     test_files();
     test_dirs();
     test_pipes();
     test_poll();
+    test_pty();
     test_dup_and_inherit();
     test_inherit_count();
     test_stress();

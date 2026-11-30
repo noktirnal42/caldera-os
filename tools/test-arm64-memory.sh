@@ -23,7 +23,7 @@ clang -std=c11 -Wall -Wextra -Werror tests/lock_test.c kernel/lock.c -o build/te
 build/tests/lock_test
 clang -std=c11 -Wall -Wextra -Werror tests/lock_balance_test.c kernel/arch/aarch64/heap.c kernel/arch/aarch64/pmm.c kernel/ipc.c kernel/lock.c -o build/tests/lock_balance_test
 build/tests/lock_balance_test
-clang -std=c11 -Wall -Wextra -Werror -Wno-gnu-statement-expression tests/process_test.c kernel/elf.c kernel/vfs.c kernel/path.c kernel/arch/aarch64/process.c kernel/arch/aarch64/pagetable.c kernel/arch/aarch64/pmm.c kernel/ipc.c kernel/lock.c -o build/tests/process_test
+clang -std=c11 -Wall -Wextra -Werror -Wno-gnu-statement-expression tests/process_test.c kernel/elf.c kernel/vfs.c kernel/tty.c kernel/path.c kernel/arch/aarch64/process.c kernel/arch/aarch64/pagetable.c kernel/arch/aarch64/pmm.c kernel/ipc.c kernel/lock.c -o build/tests/process_test
 build/tests/process_test
 clang -std=c11 -Wall -Wextra -Werror tests/virtio_blk_test.c kernel/arch/aarch64/virtio_blk.c kernel/arch/aarch64/virtio.c kernel/arch/aarch64/pmm.c kernel/lock.c -o build/tests/virtio_blk_test
 build/tests/virtio_blk_test
@@ -38,7 +38,7 @@ clang -std=c11 -Wall -Wextra -Werror tests/http_test.c kernel/http.c -o build/te
 build/tests/http_test
 clang -std=c11 -Wall -Wextra -Werror tests/elf_test.c kernel/elf.c -o build/tests/elf_test
 build/tests/elf_test
-clang -std=c11 -Wall -Wextra -Werror tests/vfs_test.c kernel/vfs.c -o build/tests/vfs_test
+clang -std=c11 -Wall -Wextra -Werror tests/vfs_test.c kernel/vfs.c kernel/tty.c -o build/tests/vfs_test
 build/tests/vfs_test
 clang -std=c11 -Wall -Wextra -Werror tests/path_test.c kernel/path.c -o build/tests/path_test
 build/tests/path_test

@@ -524,6 +524,20 @@ static INT64 syscall_inner(caldera_process *p, UINT64 nr, const UINT64 a[6], con
         if (!ops->sleep_ms) return CALDERA_E_NOSYS;
         if (a[0] > CALDERA_SLEEP_MAX_MS) return CALDERA_E_INVAL;
         { p->safe_wait = 1; int ok = ops->sleep_ms(a[0]); p->safe_wait = 0; return ok ? 0 : CALDERA_E_AGAIN; }
+    case CALDERA_SYS_OPENPTY: {
+        if (!ops->vfs) return CALDERA_E_NOSYS;
+        if (!user_range(p, a[0], 2 * sizeof(int32_t), 1)) return CALDERA_E_FAULT;
+        int fds[2];
+        int r = caldera_vfs_openpty(ops->vfs, &p->fds, fds);
+        if (r < 0) return r;
+        int32_t out[2] = { fds[0], fds[1] };
+        if (!caldera_process_copy_out(p, a[0], out, sizeof out)) { caldera_vfs_close(ops->vfs, &p->fds, fds[0]); caldera_vfs_close(ops->vfs, &p->fds, fds[1]); return CALDERA_E_FAULT; }
+        return 0;
+    }
+    case CALDERA_SYS_SETFG:
+        if (!ops->vfs) return CALDERA_E_NOSYS;
+        if (a[1] > 0xFFFFFFFFull) return CALDERA_E_INVAL;
+        return caldera_vfs_pty_setfg(ops->vfs, &p->fds, (int)a[0], p->pid, (UINT32)a[1]);
     case CALDERA_SYS_POLL:
         return ops->vfs ? sys_poll(p, ops, a) : CALDERA_E_NOSYS;
     case CALDERA_SYS_GETRANDOM: {

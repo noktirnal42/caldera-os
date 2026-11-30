@@ -32,6 +32,9 @@ static void window(const caldera_surface *s, int x, int y, int w, int h, const c
         caldera_gfx_blend(s, x - i, y - i + 8, w + 2 * i, h + 2 * i, 0x000000u, (unsigned)a);
     }
     caldera_gfx_blend(s, x, y, w, h, WIN_BODY, 235);
+    /* glass sheen: a bright edge along the top and a light that fades over the title bar */
+    for (int i = 0; i < 18; ++i) caldera_gfx_blend(s, x + 1, y + 1 + i, w - 2, 1, 0xFFFFFFu, (unsigned)(14 - i * 14 / 18));
+    caldera_gfx_blend(s, x + 1, y + 1, w - 2, 1, 0xFFD2B0u, 40);
     caldera_gfx_rect(s, x, y, w, h, 1, focused ? 0x6A3B24u : SEAM);
     int tb = 10 * sc + 10;
     caldera_gfx_hline(s, x, y + tb, w, SEAM);

@@ -2,6 +2,7 @@
 #define CALDERA_VFS_H
 #include "../bootloader/uefi.h"
 #include "abi.h"
+#include "tty.h"
 
 /* A small VFS: per-process file-descriptor tables over a shared pool of open-file objects, so duplicated and inherited
  * descriptors share one offset (as on Unix). Objects are the console, files and directories on a backing filesystem reached
@@ -11,6 +12,8 @@
 #define CALDERA_VFS_OBJECTS 64u
 #define CALDERA_VFS_PIPES 8u
 #define CALDERA_VFS_PIPE_BYTES 4096u
+#define CALDERA_VFS_PTYS 2u
+#define CALDERA_VFS_PTY_OUT 1024u
 
 typedef struct {
     UINT64 size;
@@ -35,7 +38,7 @@ typedef struct {
     int (*readdir)(void *ctx, const char *dir, UINT32 index, caldera_vfs_dirent *out);
 } caldera_vfs_ops;
 
-typedef enum { VFS_FREE = 0, VFS_CONSOLE, VFS_FILE, VFS_DIR, VFS_PIPE_READ, VFS_PIPE_WRITE, VFS_SOCKET } caldera_vfs_kind;
+typedef enum { VFS_FREE = 0, VFS_CONSOLE, VFS_FILE, VFS_DIR, VFS_PIPE_READ, VFS_PIPE_WRITE, VFS_SOCKET, VFS_PTY_MASTER, VFS_PTY_SLAVE } caldera_vfs_kind;
 typedef struct {
     caldera_vfs_kind kind;
     UINT32 refs, flags;
@@ -45,7 +48,17 @@ typedef struct {
 } caldera_vfs_object;
 typedef struct { UINT8 data[CALDERA_VFS_PIPE_BYTES]; UINT32 head, count, readers, writers; int in_use; } caldera_vfs_pipe;
 
+struct caldera_vfs;
+/* A pseudo-terminal: bytes the master writes go through the line discipline to the slave's reads (echo goes back to the master);
+ * bytes the slave writes (with \n becoming \r\n) go to the master's reads. */
 typedef struct {
+    caldera_tty tty;
+    UINT8 out[CALDERA_VFS_PTY_OUT]; UINT32 head, count;
+    UINT32 masters, slaves; int in_use;
+    UINT32 fg_pid, owner_pid; int intr_pending;
+    struct caldera_vfs *vfs;
+} caldera_vfs_pty;
+typedef struct caldera_vfs {
     caldera_vfs_ops ops;
     void (*console_write)(void *ctx, const char *text, UINT32 length);
     void (*wake)(void *ctx, const void *key);
@@ -61,6 +74,9 @@ typedef struct {
     int (*console_ready)(void *ctx);                      /* poll: 1 if a console read would not block */
     caldera_vfs_object objects[CALDERA_VFS_OBJECTS];
     caldera_vfs_pipe pipes[CALDERA_VFS_PIPES];
+    caldera_vfs_pty ptys[CALDERA_VFS_PTYS];
+    /* Interrupt delivery for a pty (kernel hook): 1 if done or the target is gone, 0 to try again later. */
+    int (*signal)(void *ctx, UINT32 owner_pid, UINT32 target_pid);
 } caldera_vfs;
 
 typedef struct { int obj[CALDERA_MAX_FDS]; } caldera_fdtable;      /* index into the object pool, -1 = closed */
@@ -74,6 +90,10 @@ void caldera_vfs_set_sockets(caldera_vfs *v, int (*read)(void *, int, void *, UI
 /* A descriptor for network socket `id`; closes the socket itself if no descriptor is available. */
 void caldera_vfs_set_ready_hooks(caldera_vfs *v, int (*sock_ready)(void *, int, UINT32), int (*console_ready)(void *));
 /* Which of the CALDERA_POLL* bits hold for fd right now (CALDERA_POLLNVAL if it is not open). Never blocks. `events` selects POLLIN/POLLOUT. */
+/* Pseudo-terminals. openpty: fds[0] master, fds[1] slave. setfg: the slave descriptor's foreground process (owner = the caller's pid). */
+int caldera_vfs_openpty(caldera_vfs *v, caldera_fdtable *t, int fds[2]);
+int caldera_vfs_pty_setfg(caldera_vfs *v, caldera_fdtable *t, int slave_fd, UINT32 owner_pid, UINT32 pid);
+void caldera_vfs_set_signal_hook(caldera_vfs *v, int (*signal)(void *, UINT32, UINT32));
 UINT32 caldera_vfs_poll_ready(caldera_vfs *v, caldera_fdtable *t, int fd, UINT32 events);
 int caldera_vfs_make_socket(caldera_vfs *v, caldera_fdtable *t, int id);
 int caldera_vfs_socket_id(caldera_vfs *v, caldera_fdtable *t, int fd);   /* the socket id behind fd, or CALDERA_E_BADHANDLE if fd is not a socket */

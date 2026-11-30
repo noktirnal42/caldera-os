@@ -485,7 +485,7 @@ int main(int argc, char **argv) {
             /* Tether, only when the test harness asks (it needs a peer outside the guest): see tools/test-tether.sh */
             { caldera_user_stat tst;
               if (sys_stat("/ETC/TETHERD.ON", &tst) == 0) {
-                  char *td[] = { "tetherd", "-n", "4", "-p", "8080", 0 };
+                  char *td[] = { "tetherd", "-n", "5", "-p", "8080", 0 };
                   int64_t tp = sys_spawn("/BIN/TETHERD.ELF", td, CALDERA_CAP_NET | CALDERA_CAP_SPAWN);
                   check(tp > 0, "start tetherd");
                   if (tp > 0) { sys_wait(tp, &status); check_eq(status, 0, "tetherd served its connection and stopped normally"); }
@@ -507,6 +507,10 @@ int main(int argc, char **argv) {
                   char *t4[] = { "tether", "-p", "18086", "10.0.2.2", "x", 0 };
                   n = run_capture("/BIN/TETHER.ELF", t4, -1, out, sizeof out, &status);
                   check(status == 5 && n == 0, "an unknown host is refused without -y");
+                  { int ip[2]; sys_pipe(ip); sys_write(ip[1], "hello\nquit\n", 11); sys_close(ip[1]);
+                    char *t5[] = { "tether", "-s", "-y", "-p", "18087", "10.0.2.2", 0 };
+                    n = run_capture("/BIN/TETHER.ELF", t5, ip[0], out, sizeof out, &status); sys_close(ip[0]);
+                    check(status == 0 && n == 16 && !strcmp(out, "got: hello\nquit\n"), "tether -s relays typed lines to a remote shell channel and prints the output"); }
                   spawn_caps = 0;
                   if (!fails) printf("init: tether client ok\n");
               } }
@@ -642,6 +646,44 @@ int main(int argc, char **argv) {
       check_eq(sys_poll((caldera_pollfd *)0x48000000ULL, 1, 0), CALDERA_E_FAULT, "poll refuses a kernel pointer");
       check_eq(sys_poll(cf, 17, 0), CALDERA_E_INVAL, "poll refuses too many descriptors");
       if (!fails) printf("init: poll ok\n"); }
+
+    /* --- pseudo-terminal: a shell on the slave side, typed input and Ctrl-C through the master --- */
+    { int pty[2]; check(sys_openpty(pty) == 0, "openpty");
+      static char acc[2048]; int alen = 0;
+      #define PTY_WAIT(needle, ms) ({ int64_t t_end = sys_time() + (ms); int found = 0; \
+          while (!found && sys_time() < t_end) { caldera_pollfd pp = { pty[0], CALDERA_POLLIN, 0 }; if (sys_poll(&pp, 1, 100) == 1 && alen < (int)sizeof acc - 1) { int64_t rr = sys_read(pty[0], acc + alen, sizeof acc - 1 - alen); if (rr <= 0) break; alen += (int)rr; acc[alen] = 0; } \
+              found = contains(acc, needle); } found; })
+      char *shargs[] = { "sh", "-i", 0 };
+      sys_dup2(0, 12); sys_dup2(1, 13); sys_dup2(2, 14); sys_dup2(pty[1], 0); sys_dup2(pty[1], 1); sys_dup2(pty[1], 2);
+      int64_t shpid = sys_spawn("/BIN/SH.ELF", shargs, CALDERA_CAP_SPAWN);
+      sys_dup2(12, 0); sys_dup2(13, 1); sys_dup2(14, 2); sys_close(12); sys_close(13); sys_close(14); sys_close(pty[1]);
+      check(shpid > 0, "spawn a shell on a pty");
+      check(PTY_WAIT("caldera$ ", 5000), "the shell prompts on the pty");
+      sys_write(pty[0], "echo viapty\r", 12);
+      check(PTY_WAIT("viapty\r\ncaldera$ ", 5000), "a command typed on the master runs and its output comes back (CR LF, new prompt)");
+      if (!contains(acc, "viapty\r\ncaldera$ ")) { printf("init: pty debug: ["); for (int q = 0; q < alen; ++q) printf(acc[q] == 13 ? "\\r" : acc[q] == 10 ? "\\n" : "%c", acc[q]); printf("]\n"); }
+      check(contains(acc, "echo viapty"), "the line discipline echoes what is typed");
+      alen = 0; acc[0] = 0;
+      sys_write(pty[0], "sleep 30\r", 9);
+      sys_sleep(400);
+      int64_t c0 = sys_time();
+      sys_write(pty[0], "\x03", 1);                                              /* Ctrl-C: ends the sleep, not the shell */
+      check(PTY_WAIT("^C", 5000), "Ctrl-C is echoed");
+      check(PTY_WAIT("caldera$ ", 5000), "the shell is back at its prompt after Ctrl-C");
+      int64_t took = sys_time() - c0; check(took < 5000, "Ctrl-C ended a 30 s sleep within a few seconds");
+      alen = 0; acc[0] = 0;
+      sys_write(pty[0], "echo alive\r", 11);
+      check(PTY_WAIT("alive\r\ncaldera$ ", 5000), "the shell survived Ctrl-C and still runs commands");
+      sys_write(pty[0], "exit\r", 5);
+      check_eq(sys_wait(shpid, &status), 0, "the shell exits on request");
+      check_eq(status, 0, "its exit status");
+      int64_t pr = 1; while (pr > 0) { caldera_pollfd pp = { pty[0], CALDERA_POLLIN, 0 }; if (sys_poll(&pp, 1, 500) != 1) break; pr = sys_read(pty[0], acc, sizeof acc - 1); }
+      check_eq(pr, 0, "the master sees end of file once the shell is gone");
+      sys_close(pty[0]);
+      check_eq(sys_setfg(99, 0), CALDERA_E_BADHANDLE, "setfg on a closed descriptor");
+      check_eq(sys_setfg(1, 1), CALDERA_E_INVAL, "setfg on the console is refused");
+      check_eq(sys_openpty((int *)0x48000000ULL), CALDERA_E_FAULT, "openpty refuses a kernel pointer");
+      if (!fails) printf("init: pty ok\n"); }
 
     /* --- random numbers: getrandom is hardware-seeded or it refuses --- */
     { uint8_t ra[64], rb[64], big[4];

@@ -2,7 +2,8 @@
 #include "crypto/ed25519.h"
 /* tetherd [-1] [-g] [-p PORT]: the Tether server (docs/TETHER.md). Listens on PORT (default 2222), authenticates users by the public keys in
  * /ETC/TETHER/AUTHORIZED (one 64-hex-digit Ed25519 key per line, # comments) and runs one command per connection ("exec" channel):
- * the first record is 'x' + a command line; the reply is 'o' + output records, then 'e' + the exit status, then CLOSE.
+ * the first record is 'x' + a command line; the reply is 'o' + output records, then 'e' + the exit status, then CLOSE. A first record of 's' opens an
+ * interactive shell on a pseudo-terminal instead (client 'i' + typed bytes, including Ctrl-C = 0x03; server 'o' + terminal output).
  * -1 serves one connection and exits (-n N: N connections); -g creates /ETC/TETHER/HOST.KEY (from the kernel's hardware-seeded generator) if missing and prints the public key.
  * Refuses to run when the kernel has no hardware random source. Exit: 0 ok, 1 setup failure, 3 no network right, 4 no random source, 5 no host key. */
 static uint8_t authorized[16 * 32]; static size_t n_auth;
@@ -61,6 +62,46 @@ static void run_command(int fd, char *cmd) {
     tio_send(&T, fd, num, (size_t)k);
 }
 
+/* Interactive shell channel: a pty with /BIN/SH.ELF on the slave side. Client 'i' records are typed input (Ctrl-C = 0x03 interrupts the
+ * foreground command through the pty), server 'o' records are terminal output; the session ends with 'e' + the shell's status. */
+static void run_shell(int fd) {
+    int pty[2];
+    if (sys_openpty(pty) < 0) { send_stream(fd, 'o', (const uint8_t *)"tetherd: no terminal available\n", 31); out[0] = 'e'; out[1] = '1'; tio_send(&T, fd, out, 2); return; }
+    char *sh[] = { "sh", "-i", 0 };
+    sys_dup2(0, 12); sys_dup2(1, 13); sys_dup2(2, 14);
+    sys_dup2(pty[1], 0); sys_dup2(pty[1], 1); sys_dup2(pty[1], 2);
+    int64_t pid = sys_spawn("/BIN/SH.ELF", sh, CALDERA_CAP_NET | CALDERA_CAP_SPAWN);
+    sys_dup2(12, 0); sys_dup2(13, 1); sys_dup2(14, 2); sys_close(12); sys_close(13); sys_close(14);
+    sys_close(pty[1]);                                                  /* the shell holds the only slave end now */
+    int live = pid > 0;
+    while (live) {
+        caldera_pollfd pf[2] = { { fd, CALDERA_POLLIN, 0 }, { pty[0], CALDERA_POLLIN, 0 } };
+        if (!tio_pending(&T, &IO)) sys_poll(pf, 2, 1000); else pf[0].revents = CALDERA_POLLIN;
+        if (pf[0].revents) {
+            int rc = tio_feed(&T, &IO);
+            if (rc == TETHER_E_CLOSED || rc == TIO_CLOSED_BY_TRANSPORT) break;
+            if (rc < 0 && rc != TETHER_E_BUSY) break;
+            size_t n;
+            while (tether_read(&T, rec, sizeof rec, &n) == 1) {
+                if (n >= 2 && rec[0] == 'i') { size_t off = 1; while (off < n) { int64_t w = sys_write(pty[0], rec + off, n - off); if (w <= 0) { live = 0; break; } off += (size_t)w; } }
+            }
+        }
+        if (pf[1].revents & (CALDERA_POLLIN | CALDERA_POLLHUP)) {
+            static uint8_t chunk[400];
+            int64_t r = sys_read(pty[0], chunk, sizeof chunk);
+            if (r <= 0) break;                                          /* the shell exited and everything it wrote has been relayed */
+            if (send_stream(fd, 'o', chunk, (size_t)r)) break;
+        }
+    }
+    sys_close(pty[0]);                                                  /* the shell, if still running, sees a hang-up */
+    int64_t status = 1;
+    if (pid > 0) { sys_kill((uint64_t)pid); if (sys_wait(pid, &status) < 0) status = 1; }
+    char num[16]; int k = 0; int64_t v = status < 0 ? 255 : status; char d[16]; int dn = 0;
+    do { d[dn++] = (char)('0' + v % 10); v /= 10; } while (v);
+    num[k++] = 'e'; while (dn) num[k++] = d[--dn];
+    tio_send(&T, fd, num, (size_t)k);
+}
+
 static int serve(int fd) {
     uint8_t es[32], hs[32];
     if (tio_read_file(TETHER_HOST_KEY, hs, 32) != 32) return 5;
@@ -80,6 +121,7 @@ static int serve(int fd) {
     printf("tetherd: session %s established for user key %x%x\n", hexid, tether_peer_user(&T)[0], tether_peer_user(&T)[1]);
     size_t len;
     if (tio_recv(&T, &IO, rec, &len) == 1 && len >= 2 && rec[0] == 'x' && len < sizeof rec) { rec[len] = 0; run_command(fd, (char *)rec + 1); }
+    else if (len == 1 && rec[0] == 's') { sys_socktimeout(fd, 0); run_shell(fd); }
     if (tether_is_established(&T)) { tether_close(&T); tio_flush(&T, fd); }
     return 0;
 }

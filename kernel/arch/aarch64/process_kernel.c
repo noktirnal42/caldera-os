@@ -117,6 +117,15 @@ UINT32 caldera_process_reap_orphans(void) {
     return n;
 }
 
+/* Ctrl-C on a pty: end the foreground process as its owner's kill() would (children only; retried later if it is inside the kernel). */
+static INT64 ops_kill(caldera_process *parent, UINT64 pid);
+static int vfs_signal(void *ctx, UINT32 owner, UINT32 target) {
+    (void)ctx;
+    caldera_process *o = caldera_process_lookup(owner);
+    if (!o) return 1;
+    return ops_kill(o, target) == CALDERA_E_AGAIN ? 0 : 1;
+}
+
 void caldera_exec_set_volume(struct caldera_fat *fs, caldera_pmm *pmm) {
     if (!fs) {
         caldera_process_reap_orphans();
@@ -126,6 +135,7 @@ void caldera_exec_set_volume(struct caldera_fat *fs, caldera_pmm *pmm) {
         caldera_vfs_init(&kvfs, &ops, vfs_console, vfs_wake, 0);
         caldera_vfs_set_console_input(&kvfs, caldera_console_in_read, caldera_console_in_key());
         caldera_netsvc_attach(&kvfs);
+        caldera_vfs_set_signal_hook(&kvfs, vfs_signal);
         caldera_vfs_set_ready_hooks(&kvfs, caldera_netsvc_sock_ready, caldera_console_in_ready);
         OPS.vfs = &kvfs;
     }

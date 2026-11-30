@@ -38,6 +38,8 @@ enum {
     CALDERA_SYS_ACCEPT = 32,      /* (fd) wait for a connection; returns a new socket descriptor for it (the listening one keeps listening) */
     CALDERA_SYS_GETRANDOM = 34,   /* (buf*, len, flags) fills up to 256 random bytes and returns the count; E_NORANDOM until the kernel holds a hardware seed unless CALDERA_GRND_WEAK; see docs/RANDOM.md */
     CALDERA_SYS_POLL = 35,        /* (caldera_pollfd* fds, nfds <= 16, timeout_ms) waits until a descriptor is ready; returns how many have revents set, 0 on timeout. timeout 0 = just look, -1 = no limit, otherwise at most one hour. Regular files are always ready. */
+    CALDERA_SYS_OPENPTY = 36,     /* (int32 fds[2]*) a pseudo-terminal pair: fds[0] is the master (the terminal emulator / remote side), fds[1] the slave (stdin/stdout of the program). Slave input has the console line discipline; Ctrl-C (0x03) written to the master interrupts the slave's foreground process. */
+    CALDERA_SYS_SETFG = 37,       /* (slave_fd, pid) the process Ctrl-C on that terminal ends: a child of the caller, or 0 for none. */
     CALDERA_SYS_KILL = 33         /* (pid) end a running child of the caller; wait() then reports it as killed. E_NOCHILD if it is not one, E_AGAIN if it is inside the kernel doing work that cannot be abandoned (try again) */
 };
 #define CALDERA_SLEEP_MAX_MS 3600000ull

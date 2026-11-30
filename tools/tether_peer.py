@@ -111,6 +111,28 @@ def phase_a(port, host_hex, seed_file):
         s, _ = client_connect(c, seed, host_hex); s.send(0x10, b"xcat /ETC/TEST.SH"); out, st = read_output(s)
         want = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "user", "etc", "test.sh"), "rb").read()
         check(out == want and st == 0, "tetherd relayed a %d-byte file byte-exactly (got %d bytes, status %r)" % (len(want), len(out), st))
+    # 5. an interactive shell on a pseudo-terminal: typed input, output with CR LF, Ctrl-C ends the running command and not the shell
+    import time
+    def read_until(s, buf, needle, secs):
+        end = time.time() + secs
+        while needle not in buf and time.time() < end:
+            s.sock.settimeout(max(0.2, end - time.time()))
+            try: t, p = s.recv()
+            except socket.timeout: break
+            if t == 0x10 and p[:1] == b"o": buf += p[1:]
+        return buf
+    with conn() as c:
+        s, _ = client_connect(c, seed, host_hex); s.send(0x10, b"s")
+        buf = read_until(s, b"", b"caldera$ ", 20); check(b"caldera$ " in buf, "the shell prompt arrives over Tether")
+        s.send(0x10, b"iecho remote\r"); buf = read_until(s, b"", b"remote\r\ncaldera$ ", 20)
+        check(b"remote\r\ncaldera$ " in buf, "a typed command runs in the remote shell (output %r)" % buf[-40:])
+        s.send(0x10, b"isleep 30\r"); time.sleep(1.0); t0 = time.time(); s.send(0x10, b"i\x03")
+        buf = read_until(s, b"", b"^C", 20); buf = read_until(s, buf, b"caldera$ ", 20)
+        check(b"^C" in buf and b"caldera$ " in buf and time.time() - t0 < 10, "Ctrl-C interrupted a 30 s sleep in %.1f s and the shell stayed alive" % (time.time() - t0))
+        s.send(0x10, b"iecho still-here\r"); buf = read_until(s, b"", b"still-here\r\ncaldera$ ", 20)
+        check(b"still-here\r\ncaldera$ " in buf, "the shell still works after Ctrl-C")
+        s.send(0x10, b"iexit\r"); out, st = read_output(s)
+        check(st == 0, "exiting the shell ends the session with its status (%r)" % st)
     return fails
 
 def phase_b(user_pub_hex):
@@ -130,10 +152,24 @@ def phase_b(user_pub_hex):
             except Exception as e:
                 with lock: results.setdefault(name, []).append("ended: " + type(e).__name__)
         srv.close()
+    def serve_shell(port, seed):
+        srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); srv.bind(("127.0.0.1", port)); srv.listen(2); srv.settimeout(120)
+        try:
+            c, _ = srv.accept()
+            with c:
+                c.settimeout(60); s = server_accept(c, seed, [user_pub_hex])
+                t, p = s.recv(); assert t == 0x10 and p == b"s"
+                t, p = s.recv(); assert t == 0x10 and p[:1] == b"i"
+                s.send(0x10, b"ogot: " + p[1:]); s.send(0x10, b"e0"); s.send(0x11)
+                with lock: results.setdefault("S", []).append("shell served")
+        except Exception as e:
+            with lock: results.setdefault("S", []).append("ended: " + type(e).__name__)
+        srv.close()
     ka, kb, kc, kd = (os.urandom(32) for _ in range(4))
     ths = [threading.Thread(target=serve, args=(18084, [ka, ka, kb], [user_pub_hex], "A", None)),
            threading.Thread(target=serve, args=(18085, [kc], [], "B", None)),
-           threading.Thread(target=serve, args=(18086, [kd], [user_pub_hex], "C", None))]
+           threading.Thread(target=serve, args=(18086, [kd], [user_pub_hex], "C", None)),
+           threading.Thread(target=serve_shell, args=(18087, os.urandom(32)))]
     for t in ths: t.start()
     print("servers ready", flush=True)
     for t in ths: t.join()

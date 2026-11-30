@@ -17,6 +17,8 @@ static void complete(caldera_tty *t) {
     ++t->lines_completed;
 }
 
+void caldera_tty_set_intr(caldera_tty *t, void (*fn)(void *), void *ctx) { t->on_intr = fn; t->intr_ctx = ctx; }
+
 void caldera_tty_input(caldera_tty *t, UINT8 c) {
     if (c == '\r' || c == '\n') {
         echo(t, "\r\n", 2);
@@ -32,6 +34,7 @@ void caldera_tty_input(caldera_tty *t, UINT8 c) {
     } else if (c == 0x03) {
         t->line_len = 0;
         echo(t, "^C\r\n", 4);
+        if (t->on_intr) t->on_intr(t->intr_ctx);
     } else if (c >= 0x20 && c <= 0x7E) {
         if (t->line_len < CALDERA_TTY_LINE - 1) { t->line[t->line_len++] = c; echo(t, (const char *)&c, 1); }
         else ++t->dropped_bytes;                             /* a line that is too long stops growing; Enter still works */

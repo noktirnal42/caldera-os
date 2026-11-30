@@ -182,9 +182,11 @@ static int64_t spawn_redirect(const char *path, char *const argv[], int in, int 
 
 static int wait_status(int64_t pid) {
     int64_t st = 0;
+    sys_setfg(0, (uint64_t)pid);                                        /* Ctrl-C on a pty ends this command, not the shell (harmless when stdin is not a pty) */
     int64_t r = sys_wait(pid, &st);
+    sys_setfg(0, 0);
     if (r == 0) return (int)(st & 0xFF);
-    return r == 1 ? 139 : 255;                                          /* killed by a fault: the conventional "segmentation fault" status */
+    return r == 1 ? (st == 0 ? 130 : 139) : 255;                                          /* killed by a fault: the conventional "segmentation fault" status */
 }
 
 static int brk, cont;                                                   /* pending break/continue levels */

@@ -55,6 +55,8 @@ static inline int64_t sys_accept(int fd) { return caldera_syscall3(CALDERA_SYS_A
 static inline int64_t sys_kill(uint64_t pid) { return caldera_syscall3(CALDERA_SYS_KILL, pid, 0, 0); }
 static inline int64_t sys_getrandom(void *buf, uint64_t len, uint64_t flags) { return caldera_syscall3(CALDERA_SYS_GETRANDOM, (uint64_t)buf, len, flags); }
 static inline int64_t sys_poll(caldera_pollfd *fds, uint64_t n, int64_t timeout_ms) { return caldera_syscall3(CALDERA_SYS_POLL, (uint64_t)fds, n, (uint64_t)timeout_ms); }
+static inline int64_t sys_openpty(int fds[2]) { return caldera_syscall3(CALDERA_SYS_OPENPTY, (uint64_t)fds, 0, 0); }
+static inline int64_t sys_setfg(int slave_fd, uint64_t pid) { return caldera_syscall3(CALDERA_SYS_SETFG, (uint64_t)slave_fd, pid, 0); }
 static inline int64_t sys_getcwd(char *buf, uint64_t size) { return caldera_syscall3(CALDERA_SYS_GETCWD, (uint64_t)buf, size, 0); }
 static inline void print(const char *s) { uint64_t n = 0; while (s[n]) ++n; sys_print(s, n); }
 #endif

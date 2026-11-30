@@ -36,6 +36,8 @@ static int tio_recv(tether_t *t, tio_t *io, uint8_t *buf, size_t *len) {
         if (rc < 0 && rc != TETHER_E_BUSY) return rc;
     }
 }
+/* Is there already input the machine has not seen (so waiting in poll for the socket would be wrong)? */
+static int tio_pending(const tether_t *t, const tio_t *io) { return io->pos < io->have || t->app_ready; }
 static int tio_send(tether_t *t, int fd, const void *data, size_t len) { int rc = tether_write(t, data, len); if (rc) return rc; return tio_flush(t, fd); }
 
 static int unhex(const char *s, uint8_t *out, size_t n) {
