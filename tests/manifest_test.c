@@ -62,6 +62,15 @@ int main(void) {
       snprintf(b, sizeof b, "%strusted " H64 "\n", hd); assert(parse(b) == MANIFEST_E_SYNTAX);
       b[0] = 0; strcat(b, hd); for (int i = 0; i < 4; ++i) strcat(b, "trust " H64 "\n"); assert(parse(b) == MANIFEST_OK); strcat(b, "trust " H64 "\n"); assert(parse(b) == MANIFEST_E_TOO_MANY);
       b[0] = 0; strcat(b, hd); for (int i = 0; i < 4; ++i) strcat(b, "revoke " H64 "\n"); assert(parse(b) == MANIFEST_OK); strcat(b, "revoke " H64 "\n"); assert(parse(b) == MANIFEST_E_TOO_MANY); }
+    /* kernel record */
+    { const char *hd = "caldera-manifest 1\nchannel s\nserial 1\nversion 1\n"; char b[600];
+      snprintf(b, sizeof b, "%skernel 230000 " H64 "\n", hd); assert(caldera_manifest_parse(b, strlen(b), &m) == MANIFEST_OK && m.has_kernel && m.kernel_size == 230000 && m.kernel_sha256[0] == 0x01);
+      snprintf(b, sizeof b, "%skernel 230000 " H64 "\nkernel 5000 " H64 "\n", hd); assert(parse(b) == MANIFEST_E_DUPLICATE);
+      snprintf(b, sizeof b, "%skernel 10 " H64 "\n", hd); assert(parse(b) == MANIFEST_E_NUMBER);
+      snprintf(b, sizeof b, "%skernel 600000 " H64 "\n", hd); assert(parse(b) == MANIFEST_E_NUMBER);          /* the loader refuses kernels over 512 KiB */
+      snprintf(b, sizeof b, "%skernel x " H64 "\n", hd); assert(parse(b) == MANIFEST_E_NUMBER);
+      snprintf(b, sizeof b, "%skernel 230000\n", hd); assert(parse(b) == MANIFEST_E_SYNTAX);
+      snprintf(b, sizeof b, "%skernel 230000 abcd\n", hd); assert(parse(b) == MANIFEST_E_HEX); }
     puts("manifest tests passed");
     return 0;
 }

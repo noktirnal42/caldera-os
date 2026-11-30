@@ -9,6 +9,7 @@
 #include "virtio_probe.h"
 #include "net_bringup.h"
 #include "rng_kernel.h"
+#include "esp.h"
 #include "framebuffer.h"
 #include "desktop_show.h"
 #include "timer.h"
@@ -262,6 +263,16 @@ void kernel_main(CALDERA_HANDOFF *handoff) {
     else serial("CALDERA ARM64: task sleep and idle test failed\r\n");
     if (caldera_lock_yield_test()) serial("CALDERA ARM64: yield/sleep while holding a lock is refused and reported\r\n");
     else serial("CALDERA ARM64: lock yield check failed\r\n");
+    if (pmm.bitmap && caldera_mmu_kernel_pt()) {
+#ifdef CALDERA_BUILD_TAG
+        serial("CALDERA ARM64: build " CALDERA_BUILD_TAG "\r\n");
+#endif
+        caldera_boot_set_slot(handoff && handoff->BootSlot ? (char)handoff->BootSlot : 'A', handoff && handoff->BootTrial);
+        serial("CALDERA ARM64: boot slot "); { char s[2] = { caldera_boot_slot(), 0 }; serial(s); } serial(caldera_boot_is_trial() ? " (TRIAL: not confirmed yet)\r\n" : " (active)\r\n");
+        serial(caldera_esp_init(&pmm) ? (caldera_esp_available() ? "CALDERA ARM64: EFI System Partition mounted over PCI (writable): kernel staging is possible\r\n" : "CALDERA ARM64: EFI System Partition mounted read-only: no kernel staging\r\n")
+                                                                            : "CALDERA ARM64: no EFI System Partition reachable over PCI: no kernel staging\r\n");
+        { char d[4] = { (char)('0' + caldera_esp_stage_reached()), ' ', (char)('0' + caldera_esp_pci_devices() % 10), 0 }; serial("CALDERA ARM64: esp init stage/devices "); serial(d); serial("\r\n"); }
+    }
     if (pmm.bitmap && caldera_mmu_kernel_pt()) {
         caldera_rng_report rr;
         if (caldera_rng_kernel_init(&pmm, &rr)) {

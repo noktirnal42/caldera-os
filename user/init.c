@@ -491,6 +491,14 @@ int main(int argc, char **argv) {
                   check(hp > 0, "start httpd");
                   if (hp > 0) { sys_wait(hp, &status); check_eq(status, 0, "httpd ran and stopped normally"); }
               } }
+            /* a kernel update through `update` (staged into the inactive boot slot), only when the harness asks: tools/test-kernel-update.sh */
+            { caldera_user_stat ku;
+              if (sys_stat("/ETC/KUPDATE.ON", &ku) == 0) {
+                  char *ua[] = { "update", "apply", 0 };
+                  int64_t up = sys_spawn("/BIN/UPDATE.ELF", ua, CALDERA_CAP_NET | CALDERA_CAP_SPAWN | CALDERA_CAP_BOOT); sys_wait(up, &status);
+                  check_eq(status, 0, "update apply stages the new kernel");
+                  if (!fails) printf("init: kernel update staged\n");
+              } }
             /* Tether, only when the test harness asks (it needs a peer outside the guest): see tools/test-tether.sh */
             { caldera_user_stat tst;
               if (sys_stat("/ETC/TETHERD.ON", &tst) == 0) {
@@ -790,6 +798,12 @@ int main(int argc, char **argv) {
           if (!fails) printf("init: random refused without a hardware seed, as designed\n");
       } }
 
+    /* A kernel that booted on trial confirms itself only when everything above passed: otherwise the loader will roll back after the trial boots. */
+    { caldera_bootslot_status bs;
+      if (sys_bootslot(CALDERA_BOOT_STATUS, (uint64_t)&bs, 0) == 0) {
+          printf("init: booted slot %c%s\n", bs.running, bs.running_trial ? " on trial" : "");
+          if (bs.running_trial && !fails) { int64_t cr = sys_bootslot(CALDERA_BOOT_CONFIRM, 0, 0); printf(cr == 1 ? "init: kernel confirmed: slot %c is now the active kernel\n" : "init: kernel confirmation failed (%d)\n", cr == 1 ? bs.running : (int)cr); }
+      } }
     printf(fails ? "init: %d check(s) FAILED\n" : "init: processes, pipes, files, directories and the utilities all ok\n", fails);
     return fails;
 }

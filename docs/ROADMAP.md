@@ -48,7 +48,7 @@ Everything below runs only on QEMU's ARM64 `virt` machine today. Nothing has run
 | Area | Status | Notes |
 |---|---|---|
 | virtio: block, net | Done | gpu, sound, input, console not started |
-| PCIe enumeration, MSI | Not started | |
+| PCIe enumeration, MSI | Partial (QEMU) | ECAM enumeration, BARs, capabilities and a virtio-PCI transport work (`pci.c`, `virtio_pci.c`); fixed QEMU ECAM address, no MSI, no bridges | |
 | USB (xHCI, hubs, HID, mass storage, audio class) | Not started | prerequisite for real keyboards, mice, printers, SDR dongles |
 | Graphics: framebuffer only | Partial | no GPU acceleration, no 3D, no video decode, no mode setting |
 | Audio, camera, touch, sensors, battery, backlight | Not started | |

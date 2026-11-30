@@ -1,0 +1,21 @@
+#ifndef CALDERA_ARM64_ESP_H
+#define CALDERA_ARM64_ESP_H
+#include "pmm.h"
+#include "../../bootcfg.h"
+/* The EFI System Partition as seen from the running kernel: a virtio-blk disk reached over PCI (kernel/arch/aarch64/virtio_pci.c), its FAT file
+ * system, and the A/B boot slot configuration (kernel/bootcfg.h). This is what lets the system stage a new kernel into the inactive slot and confirm a
+ * trial boot from inside, with no host tool. QEMU virt only (fixed ECAM address). */
+int caldera_esp_init(caldera_pmm *pmm);                       /* find the disk, mount the FAT; 1 if the ESP is usable (and writable) */
+int caldera_esp_available(void);
+int caldera_esp_stage_reached(void);                          /* how far init got: 1 PCI map, 2 enumerated, 3 found, 4 attached, 5 block device up, 6 mounted */
+unsigned caldera_esp_pci_devices(void);
+int caldera_esp_read_cfg(caldera_bootcfg *cfg);               /* 1 if BOOT.CFG existed and parsed (otherwise *cfg is the default) */
+/* Write `kernel` (len bytes) to the inactive slot's file, then put that slot on trial with `tries` boots. *slot receives 'A' or 'B'. 0 or a negative error. */
+int caldera_esp_stage(const void *kernel, UINT32 len, unsigned tries, char *slot);
+int caldera_esp_confirm(char running_slot);                   /* 1 if the config changed (the trial became active) */
+void caldera_esp_shutdown(void);
+/* What the loader told us. */
+void caldera_boot_set_slot(char slot, int trial);
+char caldera_boot_slot(void);
+int caldera_boot_is_trial(void);
+#endif

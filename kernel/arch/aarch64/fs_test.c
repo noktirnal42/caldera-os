@@ -85,7 +85,7 @@ static int exec_scenario(caldera_fat *fs, caldera_pmm *pmm, caldera_fs_report *r
     ok = ok && caldera_task_create(typist, 0) >= 0;
     int net_up = ok && caldera_netsvc_start(pmm);
     if (net_up) { caldera_exec_set_net(caldera_netsvc_ops()); ok = caldera_task_create(caldera_netsvc_pump_task, 0) >= 0; }
-    INT64 pid = ok ? caldera_exec("/BIN/INIT.ELF", 0, CALDERA_CAP_SPAWN | CALDERA_CAP_DEBUG | CALDERA_CAP_NET) : -1;
+    INT64 pid = ok ? caldera_exec("/BIN/INIT.ELF", 0, CALDERA_CAP_SPAWN | CALDERA_CAP_DEBUG | CALDERA_CAP_NET | CALDERA_CAP_BOOT) : -1;
     ok = ok && pid > 0 && caldera_sched_start(1000, 1);
     if (ok) {
         caldera_sched_set_watchdog(40000);       /* generous: the socket tests wait on timeouts of their own */

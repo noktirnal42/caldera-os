@@ -237,6 +237,7 @@ EFI_STATUS efi_main(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *system_table) {
         handoff.PixelFormat = graphics->Mode->Info->PixelFormat;
     }
 
+    handoff.BootSlot = (UINT32)(unsigned char)slot; handoff.BootTrial = trial ? 1u : 0u;
     status = exit_boot_services(&handoff);
     if (failed(status)) {
         /* Firmware services may be partially shut down after an attempted exit. */

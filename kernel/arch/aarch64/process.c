@@ -538,6 +538,26 @@ static INT64 syscall_inner(caldera_process *p, UINT64 nr, const UINT64 a[6], con
         if (!ops->vfs) return CALDERA_E_NOSYS;
         if (a[1] > 0xFFFFFFFFull) return CALDERA_E_INVAL;
         return caldera_vfs_pty_setfg(ops->vfs, &p->fds, (int)a[0], p->pid, (UINT32)a[1]);
+    case CALDERA_SYS_BOOTSLOT: {
+        if (!(p->flags & CALDERA_CAP_BOOT)) return CALDERA_E_PERM;
+        if (!ops->bootslot) return CALDERA_E_NOSYS;
+        if (a[0] == CALDERA_BOOT_STATUS) {
+            if (!user_range(p, a[1], sizeof(caldera_bootslot_status), 1)) return CALDERA_E_FAULT;
+            caldera_bootslot_status st = {0};
+            INT64 r = ops->bootslot(p, CALDERA_BOOT_STATUS, &st, 0);
+            if (r < 0) return r;
+            return caldera_process_copy_out(p, a[1], &st, sizeof st) ? 0 : CALDERA_E_FAULT;
+        }
+        if (a[0] == CALDERA_BOOT_STAGE) {
+            char path[CALDERA_PATH_MAX];
+            int n = copy_user_string(p, a[1], path, sizeof path);
+            if (n < 0) return n;
+            if (a[2] < 1 || a[2] > 9) return CALDERA_E_INVAL;
+            return ops->bootslot(p, CALDERA_BOOT_STAGE, path, a[2]);
+        }
+        if (a[0] == CALDERA_BOOT_CONFIRM) return ops->bootslot(p, CALDERA_BOOT_CONFIRM, 0, 0);
+        return CALDERA_E_INVAL;
+    }
     case CALDERA_SYS_POLL:
         return ops->vfs ? sys_poll(p, ops, a) : CALDERA_E_NOSYS;
     case CALDERA_SYS_GETRANDOM: {

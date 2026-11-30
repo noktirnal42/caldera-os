@@ -2,6 +2,7 @@
 #include "timer.h"
 #include "netsvc.h"
 #include "rng_kernel.h"
+#include "esp.h"
 #include "process_kernel.h"
 #include "task.h"
 #include "mmu.h"
@@ -210,7 +211,32 @@ static int ops_sleep(UINT64 ms) {
     }
     return 1;
 }
-static caldera_sys_ops OPS = { ops_console, ops_block, ops_wake, ops_yield, ops_exit, ops_spawn, 0, ops_wait, ops_now, ops_sleep, ops_kill, 0, caldera_rng_syscall };
+static INT64 ops_bootslot(caldera_process *p, UINT32 op, void *buf, UINT64 arg) {
+    (void)p;
+    if (op == CALDERA_BOOT_STATUS) {
+        caldera_bootslot_status *st = buf; caldera_bootcfg cfg; caldera_esp_read_cfg(&cfg);
+        st->esp_available = (UINT32)caldera_esp_available(); st->running = caldera_boot_slot(); st->running_trial = (UINT32)caldera_boot_is_trial();
+        st->active = cfg.active; st->trial = cfg.trial; st->failed = cfg.failed; st->tries = cfg.tries;
+        return 0;
+    }
+    if (!caldera_esp_available()) return CALDERA_E_NOSYS;
+    if (op == CALDERA_BOOT_STAGE) {
+        if (!exec_fs || !exec_pmm) return CALDERA_E_NOENT;
+        caldera_fat_info info;
+        if (caldera_fat_stat(exec_fs, (const char *)buf, &info) != FAT_OK || (info.attr & CALDERA_FAT_ATTR_DIR) || info.size < 64 || info.size > 0x80000u) return CALDERA_E_NOENT;
+        UINT64 pages = (info.size + 4095) / 4096;
+        UINT8 *img = (UINT8 *)(UINTN)caldera_pmm_alloc_contiguous(exec_pmm, pages);
+        if (!img) return CALDERA_E_NOMEM;
+        UINT32 got = 0; char slot = 0;
+        int r = caldera_fat_read(exec_fs, (const char *)buf, 0, img, info.size, &got);
+        INT64 res = r == FAT_OK && got == info.size ? caldera_esp_stage(img, info.size, (unsigned)arg, &slot) : CALDERA_E_IO;
+        caldera_pmm_free_range(exec_pmm, (UINT64)(UINTN)img, pages);
+        return res == 0 ? (INT64)slot : (res < 0 && res > -100 ? CALDERA_E_IO : res);
+    }
+    if (op == CALDERA_BOOT_CONFIRM) return caldera_boot_is_trial() ? caldera_esp_confirm(caldera_boot_slot()) : 0;
+    return CALDERA_E_INVAL;
+}
+static caldera_sys_ops OPS = { ops_console, ops_block, ops_wake, ops_yield, ops_exit, ops_spawn, 0, ops_wait, ops_now, ops_sleep, ops_kill, 0, caldera_rng_syscall, ops_bootslot };
 void caldera_exec_set_net(const caldera_net_ops *ops) { OPS.net = ops; }
 
 void caldera_user_init(void) {

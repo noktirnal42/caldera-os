@@ -40,6 +40,7 @@ enum {
     CALDERA_SYS_POLL = 35,        /* (caldera_pollfd* fds, nfds <= 16, timeout_ms) waits until a descriptor is ready; returns how many have revents set, 0 on timeout. timeout 0 = just look, -1 = no limit, otherwise at most one hour. Regular files are always ready. */
     CALDERA_SYS_OPENPTY = 36,     /* (int32 fds[2]*) a pseudo-terminal pair: fds[0] is the master (the terminal emulator / remote side), fds[1] the slave (stdin/stdout of the program). Slave input has the console line discipline; Ctrl-C (0x03) written to the master interrupts the slave's foreground process. */
     CALDERA_SYS_SETFG = 37,       /* (slave_fd, pid) the process Ctrl-C on that terminal ends: a child of the caller, or 0 for none. */
+    CALDERA_SYS_BOOTSLOT = 38,    /* (op, arg1, arg2) A/B kernel slots on the EFI System Partition; needs CALDERA_CAP_BOOT. op 0 STATUS (arg1: caldera_bootslot_status*), op 1 STAGE (arg1: path of a kernel file, arg2: trial boots 1-9): copy it into the inactive slot and put that slot on trial, op 2 CONFIRM: if this boot is a trial boot, make this kernel the active one. Returns 0/1 or a CALDERA_E_* error (E_NOSYS: no ESP access). */
     CALDERA_SYS_KILL = 33         /* (pid) end a running child of the caller; wait() then reports it as killed. E_NOCHILD if it is not one, E_AGAIN if it is inside the kernel doing work that cannot be abandoned (try again) */
 };
 #define CALDERA_SLEEP_MAX_MS 3600000ull
@@ -79,6 +80,11 @@ typedef struct { int32_t fd; int16_t events, revents; } caldera_pollfd;   /* a n
 #define CALDERA_CAP_DEBUG 1u      /* process flag: may use DEBUG_PRINT */
 #define CALDERA_CAP_SPAWN 2u      /* process flag: may start other programs */
 #define CALDERA_CAP_NET 4u        /* process flag: may create sockets */
+#define CALDERA_CAP_BOOT 8u       /* process flag: may stage and confirm kernels (BOOTSLOT) */
+#define CALDERA_BOOT_STATUS 0u
+#define CALDERA_BOOT_STAGE 1u
+#define CALDERA_BOOT_CONFIRM 2u
+typedef struct { uint32_t esp_available, running_trial, tries, reserved; char running, active, trial, failed; } caldera_bootslot_status;
 #define CALDERA_SOCK_UDP 1
 #define CALDERA_SOCK_TCP 2
 #define CALDERA_SOCK_UDP_MAX 1472u

@@ -202,6 +202,21 @@ static int apply_key_changes(void) {
     return 0;
 }
 
+/* A kernel in the manifest: download it, check size and SHA-256, and have the kernel stage it in the inactive boot slot (needs the BOOT right and ESP access). */
+#define KERNEL_NEW "/UPDATE/KERNEL.NEW"
+static int stage_kernel(void) {
+    uint8_t d[32]; uint64_t sz;
+    if (http_get("/files/KERNEL.BIN", KERNEL_NEW) != 0 || hash_file(KERNEL_NEW, d, &sz) != 0) { eprintf("update: could not download the kernel\n"); return -1; }
+    if (sz != M.kernel_size || !caldera_digest_equal(d, M.kernel_sha256, 32)) { eprintf("update: the kernel does not match the manifest (size or SHA-256)\n"); sys_unlink(KERNEL_NEW); return -1; }
+    int64_t r = sys_bootslot(CALDERA_BOOT_STAGE, (uint64_t)KERNEL_NEW, 3);
+    sys_unlink(KERNEL_NEW);
+    if (r == CALDERA_E_PERM) { eprintf("update: this program may not stage kernels\n"); return -1; }
+    if (r == CALDERA_E_NOSYS) { eprintf("update: the kernel has no access to the EFI System Partition, so a new kernel cannot be staged\n"); return -1; }
+    if (r < 0) { eprintf("update: staging the kernel failed (error %d)\n", (int)r); return -1; }
+    SAY("update: kernel staged in slot %c on trial for 3 boots: restart to try it (it confirms itself when init finishes cleanly, and rolls back if it does not)\n", (char)r);
+    return 0;
+}
+
 static int cmd_check(int apply) {
     if (load_config() != 0) return 1;
     if (get_manifest() != 0) return 1;
@@ -211,6 +226,9 @@ static int cmd_check(int apply) {
     for (unsigned i = 0; i < M.count; ++i) if (!matches(&M.files[i])) changed[nchanged++] = i;
     int key_changes = (M.ntrust || M.nrevoke) && (M.serial > have);
     if (key_changes && !apply) { SAY("update: version %s (serial %d) changes the trusted update keys: run 'update apply'\n", M.version, (int)M.serial); return 10; }
+    int kernel_pending = M.has_kernel && M.serial > have;
+    if (kernel_pending && !apply) { SAY("update: version %s (serial %d) includes a new kernel (%d bytes): run 'update apply'\n", M.version, (int)M.serial, (int)M.kernel_size); if (!nchanged) return 10; }
+    if (nchanged == 0 && kernel_pending && apply) { if (key_changes && apply_key_changes() != 0) return 1; if (stage_kernel() != 0) return 1; save_serial(M.serial); return 0; }
     if (nchanged == 0) { if (key_changes && apply_key_changes() != 0) return 1; if (M.serial > have) save_serial(M.serial); SAY("update: up to date (version %s, serial %d)\n", M.version, (int)M.serial); return 0; }
     SAY("update: version %s (serial %d) is available: %d file(s) differ\n", M.version, (int)M.serial, (int)nchanged);
     for (unsigned k = 0; k < nchanged; ++k) SAY("  %s (%d bytes)\n", M.files[changed[k]].path, (int)M.files[changed[k]].size);
@@ -247,6 +265,7 @@ static int cmd_check(int apply) {
         char stage[32]; numname(stage, "/UPDATE/STAGE/F", k);
         if (copy_file(stage, f->path) != 0 || !matches(f)) { eprintf("update: could not install %s\n", f->path); ok = 0; }
     }
+    if (ok && kernel_pending && stage_kernel() != 0) ok = 0;
     if (!ok) { eprintf("update: restoring the previous files\n"); int r = rollback_files(); sys_unlink(JOURNAL); clean_stage(); return r == 0 ? 1 : 1; }
     save_serial(M.serial);
     sys_unlink(JOURNAL);
@@ -267,6 +286,13 @@ static int cmd_status(void) {
     caldera_user_stat st;
     printf("interrupted update pending: %s\n", sys_stat(JOURNAL, &st) == 0 ? "yes" : "no");
     printf("rollback available: %s\n", sys_stat(INDEX, &st) == 0 ? "yes" : "no");
+    { caldera_bootslot_status bs;
+      if (sys_bootslot(CALDERA_BOOT_STATUS, (uint64_t)&bs, 0) == 0) {
+          printf("boot slots: running %c%s, active %c", bs.running, bs.running_trial ? " (trial)" : "", bs.active);
+          if (bs.trial) printf(", trial %c with %d boot(s) left", bs.trial, (int)bs.tries);
+          if (bs.failed) printf(", last failed trial %c", bs.failed);
+          printf("%s\n", bs.esp_available ? "" : " (no ESP access: staging unavailable)");
+      } }
     printf("automatic updates: %s\n", cfg_value("auto")[0] ? cfg_value("auto") : "off");
     return 0;
 }

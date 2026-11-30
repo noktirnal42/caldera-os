@@ -92,6 +92,14 @@ int caldera_manifest_parse(const char *text, size_t length, caldera_manifest *m)
             for (unsigned i = 0; i < m->count; ++i) { const char *x = m->files[i].path, *y = f->path; size_t k = 0; while (x[k] && x[k] == y[k]) ++k; if (!x[k] && !y[k]) return MANIFEST_E_DUPLICATE; }
             ++m->count;
         }
+        else if (sp == 6 && starts(key, "kernel")) {
+            if (m->has_kernel) return MANIFEST_E_DUPLICATE;
+            size_t a = 0; while (a < vn && val[a] != ' ') ++a;
+            if (a == vn) return MANIFEST_E_SYNTAX;
+            if (!parse_u64(val, a, &m->kernel_size) || m->kernel_size < 64 || m->kernel_size > 0x80000u) return MANIFEST_E_NUMBER;
+            if (!parse_hex(val + a + 1, vn - a - 1, m->kernel_sha256, 32)) return MANIFEST_E_HEX;
+            m->has_kernel = 1;
+        }
         else if (sp == 5 && starts(key, "trust")) { if (m->ntrust >= CALDERA_MANIFEST_MAX_KEYS) return MANIFEST_E_TOO_MANY; if (!parse_hex(val, vn, m->trust[m->ntrust], 32)) return MANIFEST_E_HEX; ++m->ntrust; }
         else if (sp == 6 && starts(key, "revoke")) { if (m->nrevoke >= CALDERA_MANIFEST_MAX_KEYS) return MANIFEST_E_TOO_MANY; if (!parse_hex(val, vn, m->revoke[m->nrevoke], 32)) return MANIFEST_E_HEX; ++m->nrevoke; }
         else if (sp == 3 && starts(key, "sig")) { if (!parse_hex(val, vn, m->signature, 64)) return MANIFEST_E_HEX; m->has_signature = 1; m->signed_length = start; }

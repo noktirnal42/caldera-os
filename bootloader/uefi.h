@@ -212,6 +212,8 @@ typedef struct {
     UINT64 MemoryMap;
     UINT64 MemoryMapSize;
     UINT64 MemoryDescriptorSize;
+    UINT32 BootSlot;               /* A/B slot the loader chose: 'A' or 'B' (0 from an old loader) */
+    UINT32 BootTrial;              /* 1 if it is a trial boot (the new kernel has not been confirmed yet) */
 } CALDERA_HANDOFF;
 
 static const EFI_GUID EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID = {

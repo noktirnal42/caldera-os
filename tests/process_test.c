@@ -51,9 +51,16 @@ static INT64 f_kill(caldera_process *parent, UINT64 pid) { (void)parent; return 
 static UINT64 pclock; static int psleeps, pbreak_after = -1;
 static UINT64 p_now(void) { return pclock; }
 static int p_sleep(UINT64 ms) { pclock += ms; ++psleeps; if (pbreak_after >= 0 && psleeps >= pbreak_after) return 0; return 1; }
+static int bs_calls; static UINT32 bs_op; static char bs_path[CALDERA_PATH_MAX]; static UINT64 bs_arg; static INT64 bs_ret;
+static INT64 f_bootslot(caldera_process *p, UINT32 op, void *buf, UINT64 arg) {
+    (void)p; ++bs_calls; bs_op = op; bs_arg = arg;
+    if (op == CALDERA_BOOT_STATUS) { caldera_bootslot_status *s = buf; s->esp_available = 1; s->running = 'B'; s->active = 'A'; s->trial = 'B'; s->tries = 2; }
+    else if (op == CALDERA_BOOT_STAGE) { const char *q = buf; unsigned i = 0; while (q[i] && i < sizeof bs_path - 1) { bs_path[i] = q[i]; ++i; } bs_path[i] = 0; }
+    return bs_ret;
+}
 static UINT32 rnd_flags_seen; static int rnd_ret, rnd_calls;
 static int f_getrandom(void *buf, UINT64 len, UINT32 flags) { ++rnd_calls; rnd_flags_seen = flags; if (rnd_ret) return rnd_ret; for (UINT64 i = 0; i < len; ++i) ((UINT8 *)buf)[i] = (UINT8)(0xA0 + i); return 0; }
-static const caldera_sys_ops OPS = { f_console, f_block, f_wake, f_yield, f_exit, f_spawn, &test_vfs, f_wait, f_now, f_sleep, f_kill, 0, f_getrandom };
+static const caldera_sys_ops OPS = { f_console, f_block, f_wake, f_yield, f_exit, f_spawn, &test_vfs, f_wait, f_now, f_sleep, f_kill, 0, f_getrandom, 0 };
 
 static UINT8 image[4096 * 5];
 static UINT64 make_image(UINT32 text_pages, UINT32 data_pages, UINT32 entry) {
@@ -226,6 +233,25 @@ static void test_syscalls(void) {
         assert(caldera_process_copy_in(p, back, g[0], 8)); for (int i = 0; i < 8; ++i) assert(back[i] == 0);        /* and nothing was written */
         rnd_ret = 0;
         caldera_sys_ops nr = OPS; nr.getrandom = 0; assert(caldera_syscall(p, CALDERA_SYS_GETRANDOM, g, &nr) == CALDERA_E_NOSYS);
+    }
+    {   /* BOOTSLOT: only a process with the boot right may touch the kernel slots; arguments are validated before the kernel acts */
+        caldera_sys_ops bo = OPS; bo.bootslot = f_bootslot;
+        UINT64 ua = CALDERA_USER_TOP - 512; UINT64 g[6] = { CALDERA_BOOT_STATUS, ua, 0 };
+        UINT32 saved = p->flags;
+        p->flags = saved & ~CALDERA_CAP_BOOT; assert(caldera_syscall(p, CALDERA_SYS_BOOTSLOT, g, &bo) == CALDERA_E_PERM && bs_calls == 0);           /* no right: refused before anything runs */
+        p->flags = saved | CALDERA_CAP_BOOT; bs_ret = 0;
+        assert(caldera_syscall(p, CALDERA_SYS_BOOTSLOT, g, &bo) == 0 && bs_calls == 1 && bs_op == CALDERA_BOOT_STATUS);
+        caldera_bootslot_status st; assert(caldera_process_copy_in(p, &st, ua, sizeof st) && st.esp_available == 1 && st.running == 'B' && st.trial == 'B' && st.tries == 2);
+        g[1] = 0x48000000ULL; assert(caldera_syscall(p, CALDERA_SYS_BOOTSLOT, g, &bo) == CALDERA_E_FAULT);                                           /* a kernel pointer for the result */
+        const char *path = "/UPDATE/KERNEL.NEW"; assert(caldera_process_copy_out(p, ua + 64, path, strlen(path) + 1));
+        g[0] = CALDERA_BOOT_STAGE; g[1] = ua + 64; g[2] = 3; bs_ret = 'B'; int calls = bs_calls;
+        assert(caldera_syscall(p, CALDERA_SYS_BOOTSLOT, g, &bo) == 'B' && bs_calls == calls + 1 && bs_op == CALDERA_BOOT_STAGE && bs_arg == 3 && !strcmp(bs_path, path));
+        g[2] = 0; assert(caldera_syscall(p, CALDERA_SYS_BOOTSLOT, g, &bo) == CALDERA_E_INVAL); g[2] = 10; assert(caldera_syscall(p, CALDERA_SYS_BOOTSLOT, g, &bo) == CALDERA_E_INVAL);   /* 1..9 trial boots */
+        g[2] = 3; g[1] = 0x48000000ULL; assert(caldera_syscall(p, CALDERA_SYS_BOOTSLOT, g, &bo) == CALDERA_E_FAULT);
+        g[0] = CALDERA_BOOT_CONFIRM; bs_ret = 1; assert(caldera_syscall(p, CALDERA_SYS_BOOTSLOT, g, &bo) == 1 && bs_op == CALDERA_BOOT_CONFIRM);
+        g[0] = 9; assert(caldera_syscall(p, CALDERA_SYS_BOOTSLOT, g, &bo) == CALDERA_E_INVAL);
+        caldera_sys_ops nb = OPS; nb.bootslot = 0; g[0] = CALDERA_BOOT_STATUS; assert(caldera_syscall(p, CALDERA_SYS_BOOTSLOT, g, &nb) == CALDERA_E_NOSYS);
+        p->flags = saved;
     }
     {   /* poll: validation, immediate answers, timeouts and waiting for a pipe */
         caldera_sys_ops po = OPS; po.now_ms = p_now; po.sleep_ms = p_sleep;

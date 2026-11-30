@@ -92,6 +92,14 @@ caldera_mmu_status caldera_mmu_install(caldera_pmm *pmm, const CALDERA_HANDOFF *
     return CALDERA_MMU_OK;
 }
 
+int caldera_mmu_map_device(UINT64 base, UINT64 size) {
+    if (!active_root || !size || base + size < base) return 0;
+    UINT64 a = base & ~(CALDERA_PT_PAGE - 1), b = (base + size + CALDERA_PT_PAGE - 1) & ~(CALDERA_PT_PAGE - 1);
+    if (!caldera_pt_map(&kernel_pt, a, a, b - a, caldera_pt_attrs(CALDERA_PT_DEVICE, &kernel_mair))) return 0;
+    __asm__ volatile("dsb ishst\n\ttlbi vmalle1\n\tdsb ish\n\tisb" ::: "memory");
+    return 1;
+}
+
 const void *caldera_mmu_kernel_pt(void) { return kernel_pt.root && active_root ? &kernel_pt : 0; }
 const void *caldera_mmu_mair(void) { return active_root ? &kernel_mair : 0; }
 

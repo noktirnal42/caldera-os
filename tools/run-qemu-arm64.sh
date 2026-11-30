@@ -37,5 +37,5 @@ ESP_DRIVE=(format=raw,file=fat:rw:"$ESP_DIR",if=none,id=esp)
 exec qemu-system-aarch64 "${VIRTIO_ARGS[@]}" "${NET_ARGS[@]}" -machine virt,gic-version=2 -cpu cortex-a72 -m 512M \
   -drive if=pflash,format=raw,readonly=on,file="$FIRMWARE/edk2-aarch64-code.fd" \
   -drive "${ESP_DRIVE[@]}" \
-  -device virtio-blk-pci,drive=esp -device ramfb \
+  -device virtio-blk-pci,drive=esp,disable-legacy=on -device ramfb \
   -serial stdio "${MONITOR_ARGS[@]}" -display "${CALDERA_DISPLAY:-none}"

@@ -95,6 +95,8 @@ typedef struct {
     const caldera_net_ops *net;                         /* 0: no network, the socket calls return E_NONET */
     /* Fill `buf` (kernel memory) with `len` <= CALDERA_GETRANDOM_MAX random bytes. 0, or CALDERA_E_NORANDOM / another error. 0 callback: getrandom returns E_NOSYS. */
     int (*getrandom)(void *buf, UINT64 len, UINT32 flags);
+    /* A/B kernel slots (needs CALDERA_CAP_BOOT, checked by the caller): op as in CALDERA_SYS_BOOTSLOT; `buf` is a kernel buffer (the status struct, or the path). 0 callback: E_NOSYS. */
+    INT64 (*bootslot)(caldera_process *p, UINT32 op, void *buf, UINT64 arg);
 } caldera_sys_ops;
 
 /* Run one syscall for `p`. `args` are x0-x5. Returns the value for x0. */
