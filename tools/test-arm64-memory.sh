@@ -152,6 +152,12 @@ python3 -I tools/test-tls.py build/tests/tls_host_client 25 | tail -8
 fi
 clang -std=c11 -Wall -Wextra -Werror $SAN tests/wm_test.c kernel/gfx/wm.c -o build/tests/wm_test
 build/tests/wm_test
+clang -std=c11 -Wall -Wextra -Werror $SAN tests/input_test.c kernel/input_core.c -o build/tests/input_test
+build/tests/input_test
+clang -std=c11 -Wall -Wextra -Werror $SAN tests/virtio_input_test.c kernel/arch/aarch64/virtio_input.c kernel/arch/aarch64/virtio.c kernel/arch/aarch64/pmm.c kernel/lock.c -o build/tests/virtio_input_test
+build/tests/virtio_input_test
+clang -std=c11 -Wall -Wextra -Werror $SAN tests/compositor_test.c kernel/gfx/compositor.c kernel/gfx/desktop.c kernel/gfx/gfx.c kernel/gfx/wallpaper.c kernel/gfx/wm.c kernel/input_core.c -o build/tests/compositor_test
+build/tests/compositor_test
 clang -std=c11 -Wall -Wextra -Werror tests/bootcfg_test.c kernel/bootcfg.c -o build/tests/bootcfg_test_plain
 clang -std=c11 -Wall -Wextra -Werror $SAN tests/bootcfg_test.c kernel/bootcfg.c -o build/tests/bootcfg_test
 build/tests/bootcfg_test

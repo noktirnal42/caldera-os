@@ -28,6 +28,12 @@ NETDEV=user,id=vnet0
 NET_ARGS=(-global virtio-mmio.force-legacy=false -netdev "$NETDEV" -device virtio-net-device,netdev=vnet0)
 # The host random source for the kernel's generator. CALDERA_NO_RNG=1 omits it (used to test the "not seeded" path: getrandom must refuse).
 [[ -z "${CALDERA_NO_RNG:-}" ]] && NET_ARGS+=(-object rng-random,filename=/dev/urandom,id=rng0 -device virtio-rng-device,rng=rng0)
+# Input devices for the live desktop: a keyboard and an absolute pointer (tablet) by default; CALDERA_MOUSE=1 adds a relative mouse, CALDERA_NO_INPUT=1 omits all of them.
+[[ -z "${CALDERA_NO_INPUT:-}" ]] && NET_ARGS+=(-device virtio-keyboard-device -device virtio-tablet-device)
+[[ -n "${CALDERA_MOUSE:-}" ]] && NET_ARGS+=(-device virtio-mouse-device)
+# CALDERA_QMP=/path/to/socket exposes the QMP control socket (tools/qemu_input.py injects keyboard and pointer events through it)
+QMP_ARGS=()
+[[ -n "${CALDERA_QMP:-}" ]] && QMP_ARGS=(-qmp "unix:$CALDERA_QMP,server,nowait")
 # CALDERA_MONITOR=/path/to/socket exposes the QEMU monitor (used by tools/screenshot-arm64.sh)
 MONITOR_ARGS=(-monitor none)
 [[ -n "${CALDERA_MONITOR:-}" ]] && MONITOR_ARGS=(-monitor "unix:$CALDERA_MONITOR,server,nowait")
@@ -38,4 +44,4 @@ exec qemu-system-aarch64 "${VIRTIO_ARGS[@]}" "${NET_ARGS[@]}" -machine virt,gic-
   -drive if=pflash,format=raw,readonly=on,file="$FIRMWARE/edk2-aarch64-code.fd" \
   -drive "${ESP_DRIVE[@]}" \
   -device virtio-blk-pci,drive=esp,disable-legacy=on -device ramfb \
-  -serial stdio "${MONITOR_ARGS[@]}" -display "${CALDERA_DISPLAY:-none}"
+  -serial stdio "${MONITOR_ARGS[@]}" "${QMP_ARGS[@]}" -display "${CALDERA_DISPLAY:-none}"

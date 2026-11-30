@@ -1,0 +1,21 @@
+# Input and the live desktop
+
+**Status: working in QEMU.** Keyboard, absolute pointer (tablet) and relative pointer (mouse) through virtio-input; a compositor that drives the window manager from them. Not for real hardware yet (that needs USB HID: xHCI + the HID class driver).
+
+## Path of an event
+`virtio-input device` -> `virtio_input.c` (polled queue of 8-byte Linux events) -> `input_core.c` (decode: scaling, buttons, layout) -> `compositor.c` (window manager, text) -> back buffer -> framebuffer.
+
+- **Devices** (`tools/run-qemu-arm64.sh`): a keyboard and a tablet by default, `CALDERA_MOUSE=1` adds a relative mouse, `CALDERA_NO_INPUT=1` none. With none the boot-time static preview stays on screen.
+- **Absolute pointers** report a range per axis in their configuration space (QEMU: 0-32767); `input_core` maps it exactly onto the screen. **Relative pointers** accumulate and clamp. A device that sends `BTN_TOUCH` (touchscreens, many touchpads) gets a left click.
+- **Keys**: US layout, shift and caps lock; modifiers are tracked from the held-key set. Ctrl/Alt/Meta combinations are not text. There is **no key repeat** (QEMU does not generate it; the guest would have to) and no other layouts.
+- **Desktop behaviour** (`compositor.h`): click focuses and raises; drag a title bar to move; drag the lower-right corner to resize; the close box closes; dock tiles 1, 2 and 7 open or raise Vault, Field and Climate; Alt-Tab cycles focus; FIELD takes typed text (Enter commits a line, which is also logged to the serial console as `compositor: line: ...`). Notable events are logged as `CALDERA ARM64: compositor: moved VAULT 124,170`, which is what the QEMU test reads.
+
+## Verifying it yourself
+```
+zsh tools/test-input.sh        # boots with keyboard+tablet+mouse, injects events via QMP, checks the log and screendumps (build/input/*.png)
+python3 tools/qemu_input.py SOCKET shot out.ppm   # against a QEMU started with CALDERA_QMP=SOCKET
+```
+`tools/qemu_input.py` is a small QMP client: `Qemu(path).move/ button/ drag/ key/ type/ screendump`. Absolute coordinates are rounded up so the guest's floor lands on the requested pixel.
+
+## Known limits
+No multi-touch, gestures, pointer acceleration, IME, clipboard, drag and drop, or hot-plug. Only FIELD takes input; other windows show sample content. The cursor is a software sprite drawn on the framebuffer (no vsync, no hardware cursor). The compositor runs in the kernel as a task: moving it to a user-space service needs shared memory and an input/window IPC protocol, which the process model does not have yet.

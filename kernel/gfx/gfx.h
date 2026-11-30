@@ -37,7 +37,15 @@ int caldera_gfx_text_width(const char *text, unsigned scale, int tracking);
 /* Procedural geothermal wallpaper (kernel/gfx/wallpaper.c), clipped to the surface; the same seed always gives the same picture. */
 void caldera_gfx_wallpaper(const caldera_surface *s, int x, int y, int w, int h, uint32_t seed);
 
-/* The desktop scene (kernel/gfx/desktop.c). `lines` are shown inside the terminal window, `status` at the top right. */
-typedef struct { const char *title; const char *const *lines; unsigned line_count; const char *status; } caldera_desktop_content;
-void caldera_desktop_draw(const caldera_surface *s, const caldera_desktop_content *c);
+/* The desktop scene (kernel/gfx/desktop.c). `lines` are shown inside the FIELD window, `status` at the top right, `typed` (live desktop) is the text typed into FIELD. */
+#include "wm.h"
+typedef struct { const char *title; const char *const *lines; unsigned line_count; const char *status; const char *typed; } caldera_desktop_content;
+void caldera_desktop_draw(const caldera_surface *s, const caldera_desktop_content *c);        /* the static preview: wallpaper, scripted drag, windows, chrome */
+/* Pieces for the live compositor: draw the wallpaper once into a cache, then per frame the windows (from a wm_t) and the chrome (top bar and dock) over it. */
+void caldera_desktop_layout(wm_t *wm, int w, int h);                                          /* wm_init plus the three windows in their home places */
+void caldera_desktop_default_rect(int w, int h, const char *title, int *x, int *y, int *ww, int *hh);
+void caldera_desktop_wallpaper(const caldera_surface *s);
+void caldera_desktop_windows(const caldera_surface *s, const wm_t *wm, const caldera_desktop_content *c);
+void caldera_desktop_chrome(const caldera_surface *s, const caldera_desktop_content *c);
+int caldera_desktop_dock_hit(int w, int h, int x, int y);                                     /* dock tile index 0..6 under the point, or -1 */
 #endif

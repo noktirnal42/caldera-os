@@ -1,0 +1,121 @@
+#include "compositor.h"
+
+static void copy_str(char *dst, unsigned cap, const char *src) { unsigned i = 0; for (; src && src[i] && i + 1 < cap; ++i) dst[i] = src[i]; dst[i] = 0; }
+static void note(caldera_comp *c, const char *a, const char *b, int n1, int n2, int numbers) {
+    unsigned i = 0; char *d = c->note; const unsigned cap = COMP_NOTE_MAX;
+    for (const char *s = a; s && *s && i + 1 < cap; ++s) d[i++] = *s;
+    for (const char *s = b; s && *s && i + 1 < cap; ++s) d[i++] = *s;
+    if (numbers) {
+        for (int k = 0; k < 2; ++k) {
+            int v = k ? n2 : n1; char t[12]; int len = 0; unsigned u = v < 0 ? (unsigned)(-v) : (unsigned)v;
+            if (i + 1 < cap) d[i++] = k ? ',' : ' ';
+            if (v < 0 && i + 1 < cap) d[i++] = '-';
+            do { t[len++] = (char)('0' + u % 10); u /= 10; } while (u);
+            while (len && i + 1 < cap) d[i++] = t[--len];
+        }
+    }
+    d[i] = 0;
+}
+
+void caldera_comp_init(caldera_comp *c, int w, int h) {
+    unsigned char *z = (unsigned char *)c; for (unsigned i = 0; i < sizeof *c; ++i) z[i] = 0;
+    c->w = w; c->h = h; c->px = w / 2; c->py = h / 2;
+    caldera_desktop_layout(&c->wm, w, h);
+}
+void caldera_comp_set_status(caldera_comp *c, const char *s) { copy_str(c->status, sizeof c->status, s); }
+
+static const wm_window *window_by_title(const caldera_comp *c, const char *title) {
+    for (int p = 0; p < c->wm.count; ++p) { const wm_window *w = &c->wm.win[c->wm.order[p]]; if (w->title[0] == title[0]) return w; }
+    return 0;
+}
+static const char *focused_title(const caldera_comp *c) { const wm_window *w = wm_get(&c->wm, c->wm.focus); return w ? w->title : ""; }
+
+/* Open the window of that name (a closed one is created in its home place) or bring it to the front. */
+static void open_or_raise(caldera_comp *c, const char *title) {
+    const wm_window *w = window_by_title(c, title);
+    if (w) { wm_raise(&c->wm, w->id); note(c, "focus ", title, 0, 0, 0); return; }
+    int x, y, ww, hh; caldera_desktop_default_rect(c->w, c->h, title, &x, &y, &ww, &hh);
+    if (wm_add(&c->wm, x, y, ww, hh, title)) note(c, "opened ", title, 0, 0, 0); else note(c, "no room to open ", title, 0, 0, 0);
+}
+
+static void commit_line(caldera_comp *c) {
+    int start = c->text_len; while (start > 0 && c->text[start - 1] != '\n') --start;
+    copy_str(c->last_line, sizeof c->last_line, c->text + start);
+    ++c->lines;
+}
+static void type_char(caldera_comp *c, int key) {
+    if (c->text_len > COMP_TEXT_MAX - 8) {                                            /* full: scroll, dropping the oldest line (or half the buffer if it is one long line) */
+        int cut = 0; while (cut < c->text_len && c->text[cut] != '\n') ++cut; cut = cut < c->text_len ? cut + 1 : c->text_len / 2;
+        for (int i = cut; i < c->text_len; ++i) c->text[i - cut] = c->text[i];
+        c->text_len -= cut;
+    }
+    c->text[c->text_len++] = (char)key; c->text[c->text_len] = 0;
+}
+
+unsigned caldera_comp_handle(caldera_comp *c, const input_event *e) {
+    unsigned out = 0; ++c->events;
+    if (e->kind == INPUT_EV_POINTER_MOVE) {
+        c->px = e->x; c->py = e->y; out |= COMP_CURSOR;
+        if (c->wm.drag != WM_DRAG_NONE && wm_pointer(&c->wm, WM_EV_MOVE, e->x, e->y)) out |= COMP_SCENE;
+    } else if (e->kind == INPUT_EV_POINTER_DOWN && e->button == 0) {
+        c->px = e->x; c->py = e->y; ++c->clicks;
+        int tile = caldera_desktop_dock_hit(c->w, c->h, e->x, e->y);
+        if (tile >= 0) {
+            if (tile == 0) open_or_raise(c, "VAULT"); else if (tile == 1) open_or_raise(c, "FIELD"); else if (tile == 6) open_or_raise(c, "CLIMATE"); else { note(c, "dock tile has no program yet", "", 0, 0, 0); return COMP_NOTE; }
+            return COMP_SCENE | COMP_NOTE;
+        }
+        wm_zone z; int hit = wm_hit(&c->wm, e->x, e->y, &z);
+        int before_focus = c->wm.focus, before_count = c->wm.count;
+        char title[WM_TITLE_MAX]; copy_str(title, sizeof title, hit ? wm_get(&c->wm, hit)->title : "");
+        if (wm_pointer(&c->wm, WM_EV_DOWN, e->x, e->y)) out |= COMP_SCENE;
+        if (hit && c->wm.count < before_count) { note(c, "closed ", title, 0, 0, 0); out |= COMP_NOTE; }
+        else if (c->wm.focus != before_focus) { note(c, "focus ", c->wm.focus ? focused_title(c) : "desktop", 0, 0, 0); out |= COMP_NOTE; }
+    } else if (e->kind == INPUT_EV_POINTER_UP && e->button == 0) {
+        c->px = e->x; c->py = e->y;
+        wm_drag drag = c->wm.drag; int id = c->wm.drag_id;
+        if (drag != WM_DRAG_NONE) {
+            if (wm_pointer(&c->wm, WM_EV_UP, e->x, e->y)) out |= COMP_SCENE;
+            const wm_window *w = wm_get(&c->wm, id);
+            if (w) {
+                if (drag == WM_DRAG_MOVE) { ++c->drags; note(c, "moved ", w->title, w->x, w->y, 1); } else { ++c->resizes; note(c, "resized ", w->title, w->w, w->h, 1); }
+                out |= COMP_NOTE;
+            }
+        }
+        out |= COMP_CURSOR;
+    } else if (e->kind == INPUT_EV_KEY) {
+        int key = e->key;
+        if (key == '\t' && (e->mods & INPUT_MOD_ALT)) { if (wm_focus_next(&c->wm)) { note(c, "focus ", focused_title(c), 0, 0, 0); return COMP_SCENE | COMP_NOTE; } return 0; }
+        if (e->mods & (INPUT_MOD_ALT | INPUT_MOD_CTRL | INPUT_MOD_META)) return 0;                  /* shortcuts are not text */
+        const wm_window *f = wm_get(&c->wm, c->wm.focus);
+        if (!f || f->title[0] != 'F') return 0;                                                    /* only FIELD takes text */
+        if (key >= 32 && key < 127) { type_char(c, key); out |= COMP_SCENE; }
+        else if (key == '\n') { commit_line(c); type_char(c, '\n'); out |= COMP_SCENE | COMP_LINE; }
+        else if (key == 8) { if (c->text_len > 0) { c->text[--c->text_len] = 0; out |= COMP_SCENE; } }
+    }
+    return out;
+}
+
+void caldera_comp_render(const caldera_comp *c, const caldera_surface *s) {
+    static const char *lines[] = { "Click a window to focus it.", "Drag a title bar to move it and", "the corner to resize it. Click", "a dock tile to open its window." };
+    caldera_desktop_content content = { "Strata", lines, 4, c->status[0] ? c->status : "LIVE", c->text };
+    caldera_desktop_windows(s, &c->wm, &content);
+    caldera_desktop_chrome(s, &content);
+}
+
+/* A classic arrow, 12 x 19: 'X' dark outline, 'o' light fill. */
+static const char *const arrow[COMP_CURSOR_H] = {
+    "X           ", "XX          ", "XoX         ", "XooX        ", "XoooX       ", "XooooX      ", "XoooooX     ", "XooooooX    ", "XoooooooX   ", "XooooooooX  ",
+    "XoooooooooX ", "XoooooXXXXXX", "XooXooX     ", "XoX XooX    ", "XX  XooX    ", "X    XooX   ", "     XooX   ", "      XooX  ", "      XXXX  " };
+void caldera_comp_cursor_rect(const caldera_comp *c, int *x, int *y, int *w, int *h) {
+    int x0 = c->px, y0 = c->py, x1 = x0 + COMP_CURSOR_W, y1 = y0 + COMP_CURSOR_H;
+    if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > c->w) x1 = c->w; if (y1 > c->h) y1 = c->h;
+    *x = x0; *y = y0; *w = x1 > x0 ? x1 - x0 : 0; *h = y1 > y0 ? y1 - y0 : 0;
+}
+void caldera_comp_draw_cursor(const caldera_comp *c, const caldera_surface *s) {
+    for (int r = 0; r < COMP_CURSOR_H; ++r)
+        for (int k = 0; k < COMP_CURSOR_W; ++k) {
+            char ch = arrow[r][k];
+            if (ch == 'X') caldera_gfx_fill(s, c->px + k, c->py + r, 1, 1, CAL_OBSIDIAN);
+            else if (ch == 'o') caldera_gfx_fill(s, c->px + k, c->py + r, 1, 1, CAL_FUMAROLE);
+        }
+}

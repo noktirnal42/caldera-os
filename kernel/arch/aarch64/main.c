@@ -13,6 +13,7 @@
 #include "clock.h"
 #include "framebuffer.h"
 #include "desktop_show.h"
+#include "compositor_task.h"
 #include "timer.h"
 #include "irq.h"
 #include "task.h"
@@ -355,5 +356,6 @@ void kernel_main(CALDERA_HANDOFF *handoff) {
 #ifdef CALDERA_TEST_EXCEPTION
     __asm__ volatile("brk #0x43"); /* not the self-test immediate: must halt with a full frame dump */
 #endif
+    if (pmm.bitmap && caldera_mmu_kernel_pt() && handoff) caldera_compositor_run(&pmm, handoff, serial);      /* the live desktop; returns only if there is no input device */
     for (;;) __asm__ volatile("wfi");
 }

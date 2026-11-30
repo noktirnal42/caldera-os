@@ -49,7 +49,7 @@ Everything below runs only on QEMU's ARM64 `virt` machine today. Nothing has run
 ## 4. Hardware drivers
 | Area | Status | Notes |
 |---|---|---|
-| virtio: block, net | Done | gpu, sound, input, console not started |
+| virtio: block, net, rng, input | Done | gpu, sound, console not started |
 | PCIe enumeration, MSI | Partial (QEMU) | ECAM enumeration, BARs, capabilities and a virtio-PCI transport work (`pci.c`, `virtio_pci.c`); fixed QEMU ECAM address, no MSI, no bridges | |
 | USB (xHCI, hubs, HID, mass storage, audio class) | Not started | prerequisite for real keyboards, mice, printers, SDR dongles |
 | Graphics: framebuffer only | Partial | no GPU acceleration, no 3D, no video decode, no mode setting |
@@ -60,7 +60,7 @@ Everything below runs only on QEMU's ARM64 `virt` machine today. Nothing has run
 | Area | Status | Notes |
 |---|---|---|
 | 2D drawing library and a static desktop preview | Partial | `kernel/gfx/` (clipped fills, blends, rings, text in an original 5x7 font) drawing the Caldera scene on the UEFI framebuffer; composed after the moodboard in `docs/design/caldera-moodboard.png` (the design target): geothermal wallpaper, top bar, Vault/Field/Climate sample windows, command dock; verified by a host test (fuzzed with canaries) and a real QEMU screendump (`tools/screenshot-arm64.sh`). It is a picture: no window system, no compositor, no input devices, no GPU |
-| Compositor, window manager, input handling | Not started | design language ("Strata", "Vault", "Field", "Climate") is specified, nothing is implemented beyond a boot-time test image |
+| Compositor, window manager, input handling | Partial (QEMU only) | `kernel/gfx/compositor.c` + `wm.c` + `kernel/input_core.c` + virtio-input (keyboard, tablet, mouse), verified by injected input in QEMU (`tools/test-input.sh`); missing: user-space windows/clients, a toolkit, USB HID, key repeat/layouts, gestures, GPU, vsync (`docs/INPUT.md`) |
 | Fonts, text shaping and rendering, internationalisation, input methods | Not started | |
 | Toolkit / app framework (and the planned Swift SDK) | Not started | |
 | Notifications, settings, lock screen, accessibility (screen reader, magnifier) | Not started | |
