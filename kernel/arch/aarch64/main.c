@@ -10,6 +10,7 @@
 #include "net_bringup.h"
 #include "rng_kernel.h"
 #include "esp.h"
+#include "clock.h"
 #include "framebuffer.h"
 #include "desktop_show.h"
 #include "timer.h"
@@ -238,6 +239,8 @@ void kernel_main(CALDERA_HANDOFF *handoff) {
                 serial(" table pages="); hex64(mmu.table_pages); serial(" RAM ranges="); hex64(mmu.ram_ranges); serial("\r\n");
                 if (mmu_protection_test()) serial("CALDERA ARM64: MMU protection test passed (W^X, guard page, unmapped)\r\n");
                 else serial("CALDERA ARM64: MMU protection test failed\r\n");
+                caldera_wall_boot();
+                { serial(caldera_wall_rtc_present() ? "CALDERA ARM64: real-time clock found (PL031)" : "CALDERA ARM64: no real-time clock"); serial(caldera_wall_source() ? ": wall clock set from it\r\n" : ": the wall clock is NOT set (run ntp -s)\r\n"); }
                 if (caldera_framebuffer_draw(handoff)) serial("CALDERA ARM64: framebuffer drawn through kernel mapping\r\n");
                 if (caldera_desktop_show(handoff)) serial("CALDERA ARM64: desktop preview drawn\r\n");
                 else serial("CALDERA ARM64: framebuffer unusable after MMU switch\r\n");

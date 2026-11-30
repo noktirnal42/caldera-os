@@ -3,6 +3,7 @@
 #include "netsvc.h"
 #include "rng_kernel.h"
 #include "esp.h"
+#include "clock.h"
 #include "process_kernel.h"
 #include "task.h"
 #include "mmu.h"
@@ -236,7 +237,15 @@ static INT64 ops_bootslot(caldera_process *p, UINT32 op, void *buf, UINT64 arg) 
     if (op == CALDERA_BOOT_CONFIRM) return caldera_boot_is_trial() ? caldera_esp_confirm(caldera_boot_slot()) : 0;
     return CALDERA_E_INVAL;
 }
-static caldera_sys_ops OPS = { ops_console, ops_block, ops_wake, ops_yield, ops_exit, ops_spawn, 0, ops_wait, ops_now, ops_sleep, ops_kill, 0, caldera_rng_syscall, ops_bootslot };
+static INT64 ops_clock(UINT32 op, UINT64 arg, void *buf) {
+    if (op == CALDERA_CLOCK_GET) {
+        caldera_clock_info *ci = buf; INT64 us = caldera_wall_now_us();
+        ci->seconds = us > 0 ? (UINT64)(us / 1000000) : 0; ci->micros = us > 0 ? (UINT32)(us % 1000000) : 0; ci->source = (UINT32)caldera_wall_source();
+        return 0;
+    }
+    return caldera_wall_set_us((INT64)arg, (int)*(UINT32 *)buf) ? 0 : CALDERA_E_INVAL;
+}
+static caldera_sys_ops OPS = { ops_console, ops_block, ops_wake, ops_yield, ops_exit, ops_spawn, 0, ops_wait, ops_now, ops_sleep, ops_kill, 0, caldera_rng_syscall, ops_bootslot, ops_clock };
 void caldera_exec_set_net(const caldera_net_ops *ops) { OPS.net = ops; }
 
 void caldera_user_init(void) {

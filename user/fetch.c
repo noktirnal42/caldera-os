@@ -23,8 +23,10 @@ static int tls_connect(const char *host) {
     int64_t tn = tio_read_file_simple("/ETC/TRUST.BIN", trust_data, sizeof trust_data);
     if (tn <= 0) { eprintf("fetch: no trust store (/ETC/TRUST.BIN): cannot verify any server, so https is refused\n"); return -1; }
     static caldera_trust_anchors ta; ta.data = trust_data; ta.len = (size_t)tn;
-    int64_t now = 0; { char tb[24]; int64_t n = tio_read_file_simple("/ETC/TIME", tb, sizeof tb - 1); if (n > 0) { tb[n] = 0; now = atoi(tb); } }
-    if (!now) eprintf("fetch: warning: no /ETC/TIME, so certificate dates are NOT checked\n");
+    int64_t now = 0;
+    { caldera_clock_info ci; if (sys_clock_get(&ci) == 0 && ci.source) now = (int64_t)ci.seconds; }                       /* the kernel's wall clock (RTC or NTP) */
+    if (!now) { char tb[24]; int64_t n = tio_read_file_simple("/ETC/TIME", tb, sizeof tb - 1); if (n > 0) { tb[n] = 0; now = atoi(tb); } }   /* else a manual /ETC/TIME */
+    if (!now) eprintf("fetch: warning: the clock is not set (no RTC, no NTP, no /ETC/TIME), so certificate dates are NOT checked\n");
     static uint8_t rnd[96]; size_t have = 0;
     while (have < sizeof rnd) { int64_t r = sys_getrandom(rnd + have, sizeof rnd - have > 256 ? 256 : sizeof rnd - have, 0); if (r == CALDERA_E_NORANDOM) { eprintf("fetch: the kernel has no hardware random source: refusing to start TLS\n"); return -1; } if (r <= 0) return -1; have += (size_t)r; }
     caldera_tls_init(&T, rnd, host, &ta, now);

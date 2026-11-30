@@ -51,6 +51,12 @@ static INT64 f_kill(caldera_process *parent, UINT64 pid) { (void)parent; return 
 static UINT64 pclock; static int psleeps, pbreak_after = -1;
 static UINT64 p_now(void) { return pclock; }
 static int p_sleep(UINT64 ms) { pclock += ms; ++psleeps; if (pbreak_after >= 0 && psleeps >= pbreak_after) return 0; return 1; }
+static UINT64 ck_set_arg; static UINT32 ck_set_src; static int ck_calls, ck_reject;
+static INT64 f_clock(UINT32 op, UINT64 arg, void *buf) {
+    ++ck_calls;
+    if (op == CALDERA_CLOCK_GET) { caldera_clock_info *c = buf; c->seconds = 1796049432ull; c->micros = 250000; c->source = 1; return 0; }
+    ck_set_arg = arg; ck_set_src = *(UINT32 *)buf; return ck_reject ? CALDERA_E_INVAL : 0;
+}
 static int bs_calls; static UINT32 bs_op; static char bs_path[CALDERA_PATH_MAX]; static UINT64 bs_arg; static INT64 bs_ret;
 static INT64 f_bootslot(caldera_process *p, UINT32 op, void *buf, UINT64 arg) {
     (void)p; ++bs_calls; bs_op = op; bs_arg = arg;
@@ -60,7 +66,7 @@ static INT64 f_bootslot(caldera_process *p, UINT32 op, void *buf, UINT64 arg) {
 }
 static UINT32 rnd_flags_seen; static int rnd_ret, rnd_calls;
 static int f_getrandom(void *buf, UINT64 len, UINT32 flags) { ++rnd_calls; rnd_flags_seen = flags; if (rnd_ret) return rnd_ret; for (UINT64 i = 0; i < len; ++i) ((UINT8 *)buf)[i] = (UINT8)(0xA0 + i); return 0; }
-static const caldera_sys_ops OPS = { f_console, f_block, f_wake, f_yield, f_exit, f_spawn, &test_vfs, f_wait, f_now, f_sleep, f_kill, 0, f_getrandom, 0 };
+static const caldera_sys_ops OPS = { f_console, f_block, f_wake, f_yield, f_exit, f_spawn, &test_vfs, f_wait, f_now, f_sleep, f_kill, 0, f_getrandom, 0, 0 };
 
 static UINT8 image[4096 * 5];
 static UINT64 make_image(UINT32 text_pages, UINT32 data_pages, UINT32 entry) {
@@ -233,6 +239,23 @@ static void test_syscalls(void) {
         assert(caldera_process_copy_in(p, back, g[0], 8)); for (int i = 0; i < 8; ++i) assert(back[i] == 0);        /* and nothing was written */
         rnd_ret = 0;
         caldera_sys_ops nr = OPS; nr.getrandom = 0; assert(caldera_syscall(p, CALDERA_SYS_GETRANDOM, g, &nr) == CALDERA_E_NOSYS);
+    }
+    {   /* CLOCK: anyone may read it; setting needs the TIME right and a source a program is allowed to claim */
+        caldera_sys_ops co = OPS; co.clock = f_clock; UINT64 ua = CALDERA_USER_TOP - 768; UINT64 g[6] = { CALDERA_CLOCK_GET, ua, 0 }; UINT32 saved = p->flags;
+        p->flags = saved & ~CALDERA_CAP_TIME;
+        assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == 0); caldera_clock_info ci; assert(caldera_process_copy_in(p, &ci, ua, sizeof ci) && ci.seconds == 1796049432ull && ci.micros == 250000 && ci.source == 1);
+        g[1] = 0x48000000ULL; assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == CALDERA_E_FAULT);
+        g[0] = CALDERA_CLOCK_SET; g[1] = 1796049432000000ull; g[2] = 3; int calls = ck_calls;
+        assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == CALDERA_E_PERM && ck_calls == calls);                         /* no TIME right: the kernel is not even asked */
+        p->flags = saved | CALDERA_CAP_TIME;
+        assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == 0 && ck_set_arg == 1796049432000000ull && ck_set_src == 3);
+        g[2] = 2; assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == 0 && ck_set_src == 2);
+        g[2] = 1; calls = ck_calls; assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == CALDERA_E_INVAL && ck_calls == calls);   /* a program may not call its time "RTC" */
+        g[2] = 0; assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == CALDERA_E_INVAL);
+        g[2] = 3; ck_reject = 1; assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == CALDERA_E_INVAL); ck_reject = 0;           /* the kernel's plausibility check */
+        g[0] = 9; assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &co) == CALDERA_E_INVAL);
+        caldera_sys_ops nc = OPS; nc.clock = 0; g[0] = CALDERA_CLOCK_GET; g[1] = ua; assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &nc) == CALDERA_E_NOSYS);
+        p->flags = saved;
     }
     {   /* BOOTSLOT: only a process with the boot right may touch the kernel slots; arguments are validated before the kernel acts */
         caldera_sys_ops bo = OPS; bo.bootslot = f_bootslot;

@@ -538,6 +538,23 @@ static INT64 syscall_inner(caldera_process *p, UINT64 nr, const UINT64 a[6], con
         if (!ops->vfs) return CALDERA_E_NOSYS;
         if (a[1] > 0xFFFFFFFFull) return CALDERA_E_INVAL;
         return caldera_vfs_pty_setfg(ops->vfs, &p->fds, (int)a[0], p->pid, (UINT32)a[1]);
+    case CALDERA_SYS_CLOCK: {
+        if (!ops->clock) return CALDERA_E_NOSYS;
+        if (a[0] == CALDERA_CLOCK_GET) {
+            if (!user_range(p, a[1], sizeof(caldera_clock_info), 1)) return CALDERA_E_FAULT;
+            caldera_clock_info ci = {0};
+            INT64 r = ops->clock(CALDERA_CLOCK_GET, 0, &ci);
+            if (r < 0) return r;
+            return caldera_process_copy_out(p, a[1], &ci, sizeof ci) ? 0 : CALDERA_E_FAULT;
+        }
+        if (a[0] == CALDERA_CLOCK_SET) {
+            if (!(p->flags & CALDERA_CAP_TIME)) return CALDERA_E_PERM;
+            if (a[2] != 2 && a[2] != 3) return CALDERA_E_INVAL;                    /* only NTP and manual may be claimed as sources by a program */
+            UINT32 src = (UINT32)a[2];
+            return ops->clock(CALDERA_CLOCK_SET, a[1], &src);
+        }
+        return CALDERA_E_INVAL;
+    }
     case CALDERA_SYS_BOOTSLOT: {
         if (!(p->flags & CALDERA_CAP_BOOT)) return CALDERA_E_PERM;
         if (!ops->bootslot) return CALDERA_E_NOSYS;

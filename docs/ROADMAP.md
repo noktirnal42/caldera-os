@@ -15,6 +15,7 @@ Everything below runs only on QEMU's ARM64 `virt` machine today. Nothing has run
 | Locking, sleep/block with timeout | Partial | IRQ-masking locks (single CPU); no sleeping mutex, no SMP spinlocks |
 | User mode (EL0), syscalls, capability IPC | Partial | 32 syscalls (process, files, directories, cwd, pipes, IPC, time, sleep, sockets), 16 descriptors and 8 IPC handles per process, 2 MiB address space |
 | Process model | Partial | static ELF64 executables loaded from the FAT disk; `spawn`/`wait`, argv, stdio inheritance, a process table, capability inheritance with no escalation, orphan reaping, fault containment. Still missing: fork, signals, user threads, shared memory, dynamic linking, environment variables, a larger address space (one 2 MiB window), job control |
+| Wall clock (RTC at boot, CLOCK syscall, TIME right) | Done (QEMU only) | PL031 RTC only; no time zones, no leap seconds |
 | Power management, suspend, SMP | Not started | |
 | Security model (users, permissions, sandboxing, secure boot, disk encryption) | Not started | capabilities exist at the IPC level only |
 
@@ -37,7 +38,8 @@ Everything below runs only on QEMU's ARM64 `virt` machine today. Nothing has run
 | Update key rotation and revocation | Done (QEMU only) | `docs/UPDATES.md`; no root-of-roots or threshold signing |
 | Random numbers (`getrandom`, virtio-rng seed, never a weak fallback) | Done (QEMU only) | `docs/RANDOM.md`; no reseeding, no real-hardware RNG yet |
 | TLS 1.3, certificate validation, trust store, HTTPS fetch | Partial (QEMU + host) | TLS 1.3 client (ChaCha20-Poly1305, X25519, ECDSA/RSA), X.509 chain validation, `fetch https://` with redirects; verified against OpenSSL, a Python server, a corrupting proxy and live sites. Missing: AES-GCM suites, revocation, a clock/NTP (dates are unchecked without /ETC/TIME), a TLS server, session resumption |
-| IPv6, mDNS/DNS-SD, NTP, DHCPv6, firewall, routing table | Not started | |
+| NTP (SNTP client) | Done (QEMU; unauthenticated) | `ntp -s`; no NTS, no slewing |
+| IPv6, mDNS/DNS-SD, DHCPv6, firewall, routing table | Not started | |
 | Wi-Fi, Bluetooth, Ethernet drivers for real NICs | Not started | Wi-Fi needs vendor firmware and a full 802.11 + WPA stack |
 | Sockets API for applications | Partial | descriptors from `socket`: TCP client and server (`connect`, `listen`/`accept` with one waiting connection, read/write/close) and UDP (`bind`, `sendto`, `recvfrom`) with per-socket timeouts, gated by a network right; 8 sockets system-wide. Still missing: a real accept backlog, `select`/poll, non-blocking mode, socket options, IPv6, raw sockets, per-process limits |
 | Pseudo-terminals, Ctrl-C (interrupt = terminate), interactive Tether shell | Partial (QEMU only) | 2 ptys; console Ctrl-C and raw mode, window sizes, job control, real signals missing |

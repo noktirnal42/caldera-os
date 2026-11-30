@@ -46,6 +46,7 @@ static int contains(const char *hay, const char *needle) { size_t n = strlen(nee
 int main(int argc, char **argv) {
     (void)argc; (void)argv;
     int64_t status = -1;
+    caldera_clock_info boot_clock = {0}; sys_clock_get(&boot_clock);                     /* what the kernel set at boot, before any test touches the clock */
 
     /* Automatic updates: only if the administrator created /ETC/UPDATE.CFG; `update auto` itself obeys its auto= line (off, check or apply). */
     { caldera_user_stat cst;
@@ -499,6 +500,20 @@ int main(int argc, char **argv) {
                   check_eq(status, 0, "update apply stages the new kernel");
                   if (!fails) printf("init: kernel update staged\n");
               } }
+            /* NTP against host-side test servers, only when the harness asks: tools/test-clock.sh */
+            { caldera_user_stat nt;
+              if (sys_stat("/ETC/NTP.ON", &nt) == 0) {
+                  uint64_t nc = CALDERA_CAP_NET | CALDERA_CAP_TIME;
+                  char *n1[] = { "ntp", "-s", "-p", "12300", "10.0.2.2", 0 }; int64_t np = sys_spawn("/BIN/NTP.ELF", n1, nc); sys_wait(np, &status); check_eq(status, 0, "ntp -s sets the clock from a good server");
+                  caldera_clock_info ci; sys_clock_get(&ci); check(ci.source == 2, "the clock's source is now ntp");
+                  printf("init: ntp clock unix=%d source=%d\n", (int)ci.seconds, (int)ci.source);
+                  char *n2[] = { "ntp", "-s", "-p", "12301", "10.0.2.2", 0 }; np = sys_spawn("/BIN/NTP.ELF", n2, nc); sys_wait(np, &status); check_eq(status, 1, "a reply that does not echo our nonce is rejected");
+                  char *n3[] = { "ntp", "-s", "-p", "12302", "10.0.2.2", 0 }; np = sys_spawn("/BIN/NTP.ELF", n3, nc); sys_wait(np, &status); check_eq(status, 1, "a stratum 0 (kiss of death) reply is rejected");
+                  char *n4[] = { "ntp", "-s", "-p", "12304", "10.0.2.2", 0 }; np = sys_spawn("/BIN/NTP.ELF", n4, nc); sys_wait(np, &status); check_eq(status, 1, "a server that is not listening gives no time");
+                  caldera_clock_info c3; sys_clock_get(&c3); check(c3.seconds >= ci.seconds && c3.seconds < ci.seconds + 60 && c3.source == 2, "rejected replies did not change the clock");
+                  char *n5[] = { "ntp", "-s", "-p", "12300", "10.0.2.2", 0 }; np = sys_spawn("/BIN/NTP.ELF", n5, CALDERA_CAP_NET); sys_wait(np, &status); check_eq(status, 3, "ntp -s without the TIME right is refused");
+                  if (!fails) printf("init: ntp ok\n");
+              } }
             /* Tether, only when the test harness asks (it needs a peer outside the guest): see tools/test-tether.sh */
             { caldera_user_stat tst;
               if (sys_stat("/ETC/TETHERD.ON", &tst) == 0) {
@@ -544,6 +559,9 @@ int main(int argc, char **argv) {
                   char *h3[] = { "fetch", "-R", "10.0.2.2", "https://ec.test:18444/hello.txt", 0 };
                   n = run_capture("/BIN/FETCH.ELF", h3, -1, out, sizeof out, &status);
                   check(status == 1 && n == 0, "fetch https: a certificate from an untrusted authority is refused");
+                  char *h3b[] = { "fetch", "-R", "10.0.2.2", "https://ec.test:18445/hello.txt", 0 };
+                  n = run_capture("/BIN/FETCH.ELF", h3b, -1, out, sizeof out, &status);
+                  check(status == 1 && n == 0, "fetch https: a certificate that expired in 2025 is refused using the kernel's real clock (no /ETC/TIME needed)");
                   char *h4[] = { "fetch", "-o", "BIG.TMP", "-R", "10.0.2.2", "https://ec.test:18443/big.bin", 0 };
                   int64_t fp = sys_spawn("/BIN/FETCH.ELF", h4, CALDERA_CAP_NET); sys_wait(fp, &status);
                   check_eq(status, 0, "fetch https: a 200 KB download");
@@ -552,13 +570,14 @@ int main(int argc, char **argv) {
                     if (bf >= 0) sys_close((int)bf);
                     check(good && total == 200000, "fetch https: the download is byte-exact");
                     sys_unlink("BIG.TMP"); }
-                  { const char *tm = "2000000000"; int64_t f = sys_open("/ETC/TIME", CALDERA_O_WRONLY | CALDERA_O_CREAT | CALDERA_O_TRUNC); if (f >= 0) { write_all((int)f, tm, strlen(tm)); sys_close((int)f); }
+                  { caldera_clock_info real; sys_clock_get(&real); int64_t real_s = (int64_t)real.seconds, t_real = sys_time();
                     n = run_capture("/BIN/FETCH.ELF", h1, -1, out, sizeof out, &status);
-                    check(status == 0 && n == 48, "fetch https: with a clock (2033) the certificate dates are checked and valid");
-                    tm = "2300000000"; f = sys_open("/ETC/TIME", CALDERA_O_WRONLY | CALDERA_O_CREAT | CALDERA_O_TRUNC); if (f >= 0) { write_all((int)f, tm, strlen(tm)); sys_close((int)f); }
+                    check(status == 0 && n == 48, "fetch https: with the real clock the certificate dates are checked and valid");
+                    char *d1[] = { "date", "-s", "2300000000", 0 }; int64_t dp = sys_spawn("/BIN/DATE.ELF", d1, CALDERA_CAP_TIME); sys_wait(dp, &status); check_eq(status, 0, "set the clock to 2042");
                     n = run_capture("/BIN/FETCH.ELF", h1, -1, out, sizeof out, &status);
-                    check(status == 1 && n == 0, "fetch https: with a clock after the certificate expired (2042) the connection is refused");
-                    sys_unlink("/ETC/TIME"); }
+                    check(status == 1 && n == 0, "fetch https: with the clock after the certificate expired (2042) the connection is refused");
+                    char sec[16]; { int64_t v = real_s + (sys_time() - t_real) / 1000; int k = 0; char d[16]; int dn = 0; do { d[dn++] = (char)('0' + v % 10); v /= 10; } while (v); while (dn) sec[k++] = d[--dn]; sec[k] = 0; }
+                    char *d2[] = { "date", "-s", sec, 0 }; dp = sys_spawn("/BIN/DATE.ELF", d2, CALDERA_CAP_TIME); sys_wait(dp, &status); check_eq(status, 0, "put the clock back"); }
                   spawn_caps = 0;
                   if (!fails) printf("init: https ok\n");
               } }
@@ -703,6 +722,19 @@ int main(int argc, char **argv) {
     /* the table and descriptors are usable again after all of that */
     pid = sys_spawn("/BIN/HELLO.ELF", hello41, 0);
     check_eq(sys_wait(pid, &status), 0, "reuse"); check_eq(status, 42, "reuse exit code");
+    /* --- the wall clock: RTC at boot, readable by everyone, settable only with the TIME right, never to an implausible time --- */
+    { caldera_clock_info ci; int64_t t0 = sys_time();
+      check_eq(sys_clock_get(&ci), 0, "clock: get");
+      printf("init: clock unix=%d source=%d\n", (int)boot_clock.seconds, (int)boot_clock.source);
+      check(boot_clock.source == 1 && boot_clock.seconds > 1704067200ull && boot_clock.seconds < 4102444800ull && boot_clock.micros < 1000000, "clock: set from the RTC at boot, to a plausible time");
+      caldera_clock_info c2; sys_sleep(1100); sys_clock_get(&c2); check(c2.seconds * 1000000 + c2.micros > ci.seconds * 1000000 + ci.micros + 1000000 && c2.seconds * 1000000 + c2.micros < ci.seconds * 1000000 + ci.micros + 1000000 + (uint64_t)(sys_time() - t0) * 1000 + 100000, "clock: advances with real time (a 1.1 s sleep moved it about 1.1 s)");
+      char *d3[] = { "date", "-s", "1800000000", 0 }; int64_t dp = sys_spawn("/BIN/DATE.ELF", d3, 0); sys_wait(dp, &status); check_eq(status, 3, "clock: a program without the TIME right cannot set it");
+      char *d4[] = { "date", "-s", "5", 0 }; dp = sys_spawn("/BIN/DATE.ELF", d4, CALDERA_CAP_TIME); sys_wait(dp, &status); check_eq(status, 3, "clock: 1970 is refused even with the right");
+      check_eq(sys_clock_set(5000000000000LL, 1), CALDERA_E_INVAL, "clock: a program cannot claim the RTC as its source");
+      check_eq(sys_clock_get((caldera_clock_info *)0x48000000ULL), CALDERA_E_FAULT, "clock: a kernel pointer is refused");
+      char *d5[] = { "date", 0 }; int n5 = run_capture("/BIN/DATE.ELF", d5, -1, out, sizeof out, &status); check(status == 0 && n5 > 30 && contains(out, "UTC (clock source: "), "date prints the time and its source");
+      if (!fails) printf("init: clock ok\n"); }
+
     /* --- poll: pipes, a running child, the console, timeouts, bad descriptors --- */
     { int pp[2]; check(sys_pipe(pp) == 0, "poll: pipe");
       caldera_pollfd pf[2] = { { pp[0], CALDERA_POLLIN, 0 }, { pp[1], CALDERA_POLLOUT, 0 } };

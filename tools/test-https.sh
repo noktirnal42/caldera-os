@@ -8,7 +8,7 @@ OUT="$ROOT_DIR/build/arm64"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/caldera-https.XXXXXX")"
 IMG="$WORK/fs.img"; LOG="$WORK/boot.log"; OFFSET=1048576
 cp "$OUT/virtio-fs.img" "$IMG"
-trap 'pkill -f qemu-system-aarch64 2>/dev/null || true; kill ${S1:-0} ${S2:-0} 2>/dev/null || true; rm -rf "$WORK"' EXIT
+trap 'pkill -f qemu-system-aarch64 2>/dev/null || true; kill ${S1:-0} ${S2:-0} ${S3:-0} 2>/dev/null || true; rm -rf "$WORK"' EXIT
 python3 -I tools/make_test_pki.py "$WORK/pki"
 mcopy -i "$IMG@@$OFFSET" "$WORK/pki/trust.bin" ::/ETC/TRUST.BIN
 print -n x > "$WORK/marker"; mcopy -i "$IMG@@$OFFSET" "$WORK/marker" ::/ETC/HTTPS.ON
@@ -16,6 +16,8 @@ cd "$WORK/pki"
 common=(-tls1_3 -ciphersuites TLS_CHACHA20_POLY1305_SHA256 -groups X25519 -WWW -quiet)
 openssl s_server -accept 18443 -cert good.chain.pem -key good.key.pem $common > "$WORK/s1.log" 2>&1 < /dev/null &
 S1=$!
+openssl s_server -accept 18445 -cert stale.chain.pem -key stale.key.pem $common > "$WORK/s3.log" 2>&1 < /dev/null &
+S3=$!
 openssl s_server -accept 18444 -cert evil.chain.pem -key evil.key.pem $common > "$WORK/s2.log" 2>&1 < /dev/null &
 S2=$!
 cd "$ROOT_DIR"; sleep 1

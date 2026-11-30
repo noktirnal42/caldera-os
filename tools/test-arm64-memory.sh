@@ -155,6 +155,9 @@ build/tests/wm_test
 clang -std=c11 -Wall -Wextra -Werror tests/bootcfg_test.c kernel/bootcfg.c -o build/tests/bootcfg_test_plain
 clang -std=c11 -Wall -Wextra -Werror $SAN tests/bootcfg_test.c kernel/bootcfg.c -o build/tests/bootcfg_test
 build/tests/bootcfg_test
+python3 -I tools/gen_clock_vectors.py build/tests/clock-vectors.txt
+clang -std=c11 -Wall -Wextra -Werror $SAN tests/clock_test.c kernel/timeutil.c kernel/clock_core.c kernel/sntp.c -o build/tests/clock_test
+build/tests/clock_test build/tests/clock-vectors.txt
 clang -std=c11 -Wall -Wextra -Werror tests/gfx_test.c kernel/gfx/gfx.c kernel/gfx/desktop.c kernel/gfx/wallpaper.c kernel/gfx/wm.c -o build/tests/gfx_test
 build/tests/gfx_test
 clang -std=c11 -Wall -Wextra -Werror tests/hkdf_test.c kernel/crypto/hkdf.c kernel/crypto/sha256.c -o build/tests/hkdf_test

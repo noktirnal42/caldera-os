@@ -58,6 +58,9 @@ static inline int64_t sys_poll(caldera_pollfd *fds, uint64_t n, int64_t timeout_
 static inline int64_t sys_openpty(int fds[2]) { return caldera_syscall3(CALDERA_SYS_OPENPTY, (uint64_t)fds, 0, 0); }
 static inline int64_t sys_setfg(int slave_fd, uint64_t pid) { return caldera_syscall3(CALDERA_SYS_SETFG, (uint64_t)slave_fd, pid, 0); }
 static inline int64_t sys_bootslot(uint64_t op, uint64_t a1, uint64_t a2) { return caldera_syscall3(CALDERA_SYS_BOOTSLOT, op, a1, a2); }
+static inline int64_t sys_clock_get(caldera_clock_info *ci) { return caldera_syscall3(CALDERA_SYS_CLOCK, CALDERA_CLOCK_GET, (uint64_t)ci, 0); }
+static inline int64_t sys_clock_get_us(caldera_clock_info *ci) { return sys_clock_get(ci); }
+static inline int64_t sys_clock_set(int64_t unix_us, uint64_t source) { return caldera_syscall3(CALDERA_SYS_CLOCK, CALDERA_CLOCK_SET, (uint64_t)unix_us, source); }
 static inline int64_t sys_getcwd(char *buf, uint64_t size) { return caldera_syscall3(CALDERA_SYS_GETCWD, (uint64_t)buf, size, 0); }
 static inline void print(const char *s) { uint64_t n = 0; while (s[n]) ++n; sys_print(s, n); }
 #endif
