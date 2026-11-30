@@ -143,6 +143,9 @@ python3 -I tools/tether_check_kat.py build/tests/tether.out
 python3 -I tools/gen_crypto_vectors.py build/tests/crypto-vectors.txt
 clang -std=c11 -Wall -Wextra -Werror $SAN tests/ecdsa_test.c kernel/crypto/ecdsa.c kernel/crypto/bignum.c kernel/crypto/sha256.c kernel/crypto/sha512.c -o build/tests/ecdsa_test
 build/tests/ecdsa_test build/tests/crypto-vectors.txt
+python3 -I tools/gen_x509_vectors.py build/tests/x509-vectors.txt
+clang -std=c11 -Wall -Wextra -Werror $SAN -I kernel tests/x509_test.c kernel/x509.c kernel/crypto/ecdsa.c kernel/crypto/bignum.c kernel/crypto/sha256.c kernel/crypto/sha512.c -o build/tests/x509_test
+build/tests/x509_test build/tests/x509-vectors.txt
 clang -std=c11 -Wall -Wextra -Werror tests/gfx_test.c kernel/gfx/gfx.c kernel/gfx/desktop.c kernel/gfx/wallpaper.c -o build/tests/gfx_test
 build/tests/gfx_test
 clang -std=c11 -Wall -Wextra -Werror tests/hkdf_test.c kernel/crypto/hkdf.c kernel/crypto/sha256.c -o build/tests/hkdf_test
