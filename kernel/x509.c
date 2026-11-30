@@ -190,30 +190,31 @@ int caldera_x509_verify_chain(const x509_span *certs, unsigned n, const caldera_
     for (unsigned i = 0; i < n; ++i) {
         if (now) { if (now < c[i].not_before) return X509_E_NOT_YET; if (now > c[i].not_after) return X509_E_EXPIRED; }
     }
-    /* each certificate must be certified by the next one */
-    for (unsigned i = 0; i + 1 < n; ++i) {
-        const caldera_x509 *ca = &c[i + 1];
-        if (!same_span(c[i].issuer, ca->subject)) return X509_E_NO_ANCHOR;
-        if (!can_certify(ca)) return X509_E_NOT_CA;
-        if (ca->path_len >= 0 && (int)i > ca->path_len) return X509_E_PATHLEN;            /* i certificates sit below this CA before the leaf... i counts the intermediates under it */
-        if (!cert_signed_by(&c[i], ca)) return X509_E_SIGNATURE;
-    }
-    /* the last one must be a trust anchor or be certified by one */
-    const caldera_x509 *top = &c[n - 1];
-    size_t pos = 0; int index = 0; caldera_x509 a;
-    while (anchors && pos + 4 <= anchors->len) {
-        size_t al = ((size_t)anchors->data[pos] << 24) | ((size_t)anchors->data[pos + 1] << 16) | ((size_t)anchors->data[pos + 2] << 8) | anchors->data[pos + 3];
-        pos += 4; if (al > anchors->len - pos) return X509_E_PARSE;
-        const uint8_t *ad = anchors->data + pos; pos += al;
-        if (caldera_x509_parse(ad, al, &a) != X509_OK) { ++index; continue; }
-        x509_span ads = { ad, al };
-        if (same_span(ads, top->der)) { if (res) res->anchor_index = index; return X509_OK; }                           /* the server sent a trusted certificate itself */
-        if (same_span(top->issuer, a.subject) && can_certify(&a)) {
-            if (a.path_len >= 0 && (int)(n - 1) > a.path_len) { ++index; continue; }
-            if (now && (now < a.not_before || now > a.not_after)) { ++index; continue; }
-            if (cert_signed_by(top, &a)) { if (res) res->anchor_index = index; return X509_OK; }
+    /* Walk up the presented chain. At each certificate first ask whether a trust anchor certifies it (or is it): servers often send extra certificates,
+     * such as a cross-signed root, which must not stop a shorter path that ends in a trusted root from being accepted. Only then check the next link. */
+    for (unsigned j = 0; j < n; ++j) {
+        const caldera_x509 *top = &c[j];
+        size_t pos = 0; int index = 0; caldera_x509 a;
+        while (anchors && pos + 4 <= anchors->len) {
+            size_t al = ((size_t)anchors->data[pos] << 24) | ((size_t)anchors->data[pos + 1] << 16) | ((size_t)anchors->data[pos + 2] << 8) | anchors->data[pos + 3];
+            pos += 4; if (al > anchors->len - pos) return X509_E_PARSE;
+            const uint8_t *ad = anchors->data + pos; pos += al;
+            if (caldera_x509_parse(ad, al, &a) != X509_OK) { ++index; continue; }
+            x509_span ads = { ad, al };
+            if (same_span(ads, top->der)) { if (res) res->anchor_index = index; return X509_OK; }                           /* the server sent a trusted certificate itself */
+            if (same_span(top->issuer, a.subject) && can_certify(&a)) {
+                int pl_ok = !(a.path_len >= 0 && (int)j > a.path_len);                                                      /* j intermediates sit between the leaf and this anchor */
+                int time_ok = !now || (now >= a.not_before && now <= a.not_after);
+                if (pl_ok && time_ok && cert_signed_by(top, &a)) { if (res) res->anchor_index = index; return X509_OK; }
+            }
+            ++index;
         }
-        ++index;
+        if (j + 1 == n) break;
+        const caldera_x509 *ca = &c[j + 1];
+        if (!same_span(c[j].issuer, ca->subject)) return X509_E_NO_ANCHOR;
+        if (!can_certify(ca)) return X509_E_NOT_CA;
+        if (ca->path_len >= 0 && (int)j > ca->path_len) return X509_E_PATHLEN;            /* j certificates sit below this CA before the leaf */
+        if (!cert_signed_by(&c[j], ca)) return X509_E_SIGNATURE;
     }
     return X509_E_NO_ANCHOR;
 }

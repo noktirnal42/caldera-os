@@ -146,6 +146,10 @@ build/tests/ecdsa_test build/tests/crypto-vectors.txt
 python3 -I tools/gen_x509_vectors.py build/tests/x509-vectors.txt
 clang -std=c11 -Wall -Wextra -Werror $SAN -I kernel tests/x509_test.c kernel/x509.c kernel/crypto/ecdsa.c kernel/crypto/bignum.c kernel/crypto/sha256.c kernel/crypto/sha512.c -o build/tests/x509_test
 build/tests/x509_test build/tests/x509-vectors.txt
+if command -v openssl >/dev/null; then
+clang -std=c11 -Wall -Wextra -Werror -D_DEFAULT_SOURCE $SAN -I kernel tests/tls_host_client.c kernel/tls.c kernel/x509.c kernel/crypto/x25519.c kernel/crypto/hkdf.c kernel/crypto/sha256.c kernel/crypto/sha512.c kernel/crypto/chacha20poly1305.c kernel/crypto/ecdsa.c kernel/crypto/bignum.c -o build/tests/tls_host_client
+python3 -I tools/test-tls.py build/tests/tls_host_client 25 | tail -8
+fi
 clang -std=c11 -Wall -Wextra -Werror tests/gfx_test.c kernel/gfx/gfx.c kernel/gfx/desktop.c kernel/gfx/wallpaper.c -o build/tests/gfx_test
 build/tests/gfx_test
 clang -std=c11 -Wall -Wextra -Werror tests/hkdf_test.c kernel/crypto/hkdf.c kernel/crypto/sha256.c -o build/tests/hkdf_test
