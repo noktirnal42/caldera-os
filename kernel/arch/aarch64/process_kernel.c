@@ -1,6 +1,7 @@
 #include "console_in.h"
 #include "timer.h"
 #include "netsvc.h"
+#include "rng_kernel.h"
 #include "process_kernel.h"
 #include "task.h"
 #include "mmu.h"
@@ -198,7 +199,7 @@ static int ops_sleep(UINT64 ms) {
     }
     return 1;
 }
-static caldera_sys_ops OPS = { ops_console, ops_block, ops_wake, ops_yield, ops_exit, ops_spawn, 0, ops_wait, ops_now, ops_sleep, ops_kill, 0 };
+static caldera_sys_ops OPS = { ops_console, ops_block, ops_wake, ops_yield, ops_exit, ops_spawn, 0, ops_wait, ops_now, ops_sleep, ops_kill, 0, caldera_rng_syscall };
 void caldera_exec_set_net(const caldera_net_ops *ops) { OPS.net = ops; }
 
 void caldera_user_init(void) {

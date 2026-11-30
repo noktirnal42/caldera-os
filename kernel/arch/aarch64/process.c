@@ -499,6 +499,17 @@ static INT64 syscall_inner(caldera_process *p, UINT64 nr, const UINT64 a[6], con
         if (!ops->sleep_ms) return CALDERA_E_NOSYS;
         if (a[0] > CALDERA_SLEEP_MAX_MS) return CALDERA_E_INVAL;
         { p->safe_wait = 1; int ok = ops->sleep_ms(a[0]); p->safe_wait = 0; return ok ? 0 : CALDERA_E_AGAIN; }
+    case CALDERA_SYS_GETRANDOM: {
+        if (!ops->getrandom) return CALDERA_E_NOSYS;
+        if (a[1] > CALDERA_GETRANDOM_MAX || (a[2] & ~(UINT64)CALDERA_GRND_WEAK)) return CALDERA_E_INVAL;
+        if (!user_range(p, a[0], a[1], 1)) return CALDERA_E_FAULT;                       /* check the destination before consuming any randomness */
+        UINT8 tmp[CALDERA_GETRANDOM_MAX];
+        int r = ops->getrandom(tmp, a[1], (UINT32)a[2]);
+        if (r < 0) return r;
+        int ok = a[1] == 0 || caldera_process_copy_out(p, a[0], tmp, a[1]);
+        for (UINT32 i = 0; i < sizeof tmp; ++i) ((volatile UINT8 *)tmp)[i] = 0;          /* do not leave random output on the kernel stack */
+        return ok ? (INT64)a[1] : CALDERA_E_FAULT;
+    }
     case CALDERA_SYS_KILL:
         if (!ops->kill) return CALDERA_E_NOSYS;
         if (a[0] == p->pid) return CALDERA_E_INVAL;

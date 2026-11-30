@@ -111,6 +111,33 @@ for l in open("build/tests/ed25519.out"):
         n += 1
 print("sha512 agrees with hashlib; ed25519 agrees with Python cryptography on", n, "keys/signatures")
 PY
+SAN=(-fsanitize=address,undefined -fno-sanitize-recover=all -g -O1)
+clang -std=c11 -Wall -Wextra -Werror $SAN tests/random_test.c kernel/random.c kernel/crypto/sha256.c kernel/crypto/chacha20poly1305.c -o build/tests/random_test
+build/tests/random_test > build/tests/random.out
+tail -1 build/tests/random.out
+python3 -I - <<'PY'
+import hashlib
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms
+key = bytes(32); counter = 0
+def add(data):
+    global key
+    key = hashlib.sha256(b"caldera-rng-v1" + key + data).digest()
+add(b"abc"); add(bytes((i * 3 + 1) & 255 for i in range(64)))
+n = 0
+for l in open("build/tests/random.out"):
+    t = l.split()
+    if t and t[0] == "kat":
+        ln = int(t[1]); nonce = bytes(4) + counter.to_bytes(8, "little"); counter += 1
+        ks = Cipher(algorithms.ChaCha20(key, bytes(4) + nonce), mode=None).encryptor().update(bytes(32 + ln))
+        key = ks[:32]; assert (t[2] if len(t) > 2 else "") == ks[32:].hex(), ln; n += 1
+print("random generator agrees with an independent Python model on", n, "reads")
+PY
+clang -std=c11 -Wall -Wextra -Werror $SAN tests/virtio_rng_test.c kernel/arch/aarch64/virtio_rng.c kernel/arch/aarch64/virtio.c kernel/arch/aarch64/pmm.c kernel/lock.c -o build/tests/virtio_rng_test
+build/tests/virtio_rng_test
+clang -std=c11 -Wall -Wextra -Werror $SAN tests/tether_test.c kernel/tether.c kernel/crypto/x25519.c kernel/crypto/ed25519.c kernel/crypto/sha512.c kernel/crypto/sha256.c kernel/crypto/hkdf.c kernel/crypto/chacha20poly1305.c -o build/tests/tether_test
+TETHER_FUZZ_ITERS="${TETHER_FUZZ_ITERS:-2000}" build/tests/tether_test > build/tests/tether.out
+grep -v "^kat" build/tests/tether.out
+python3 -I tools/tether_check_kat.py build/tests/tether.out
 clang -std=c11 -Wall -Wextra -Werror tests/gfx_test.c kernel/gfx/gfx.c kernel/gfx/desktop.c kernel/gfx/wallpaper.c -o build/tests/gfx_test
 build/tests/gfx_test
 clang -std=c11 -Wall -Wextra -Werror tests/hkdf_test.c kernel/crypto/hkdf.c kernel/crypto/sha256.c -o build/tests/hkdf_test

@@ -1,6 +1,18 @@
 # Tether: Caldera's secure remote shell and file transfer (the "SSH equivalent")
 
-**Status: design plus crypto groundwork. No network protocol is implemented yet.**
+**Status (2026-11-30): the handshake, the record layer and a non-interactive command channel are implemented and verified in QEMU against an independent Python implementation. There is no interactive shell yet (it needs `poll` and a pty), no channel multiplexing, no file copy, no rekeying.**
+
+## What exists
+- `kernel/tether.c` / `kernel/tether.h`: the protocol as a **sans-I/O state machine** (no sockets, clock or randomness inside; the caller supplies seeds from `getrandom`). The exact wire format is in the header comment: `u16 length | body`; plaintext CLIENT_HELLO/SERVER_HELLO; HKDF-SHA-256 keys bound to the full transcript hash; ChaCha20-Poly1305 records with a per-direction 64-bit counter nonce and the length bytes as AAD; the client's user key travels only inside the encrypted channel; AUTH_FAIL is identical for every cause; ephemeral private keys are wiped as soon as the keys exist; secrets are wiped on failure and close; a direction stops at 2^32 records rather than ever reusing a nonce.
+- `tetherd [-n N] [-g] [-p PORT]` and `tether [-p PORT] [-i KEY] [-y] HOST COMMAND...` (`tether -g` makes a user key): host and user keys are 32-byte Ed25519 seeds under `/ETC/TETHER/` (`HOST.KEY`, `USER.KEY`), authorised users are one hex public key per line in `/ETC/TETHER/AUTHORIZED`, known hosts are `ADDRESS:PORT KEYHEX` lines in `/ETC/TETHER/KNOWN`. An unknown host is refused unless `-y`; a **changed** host key is refused with a loud warning; both programs refuse to run when the kernel has no hardware random source (`docs/RANDOM.md`). The command channel ("exec v0", temporary until channels exist): first record `x` + command line, replies `o`+output records, `e`+exit status, then CLOSE. The server runs the command with no network or spawn rights.
+- Not done and not claimed: interactive shells, window sizes, signals, port forwarding, file transfer, agent forwarding, rekeying, host names (dotted IPv4 only), `known_hosts` hashing, rate limiting, a server that handles connections concurrently.
+
+## How it was verified
+- `tests/tether_test.c` (ASan + UBSan): happy path with whole-buffer and 1-7 byte delivery; trust-on-first-use and refusal; wrong pinned key (nothing sent); unauthorised and badly signed users; low-order ephemeral key; malformed frames; replay, reordering, every single-bit flip of a record, truncation, unknown record types, reflection, nonce exhaustion, clean close, back-pressure; man-in-the-middle swaps of either ephemeral key and a replayed server hello; random garbage at every stage; and a **corrupting wire** (bit flips, drops, duplicates, swaps, truncations, injected garbage, zeroing at every frame position, 2000+ runs in the suite) where every mutated run must fail and delivered data must always equal what was sent.
+- `tools/tether_check_kat.py`: a deterministic transcript is replayed with Python `cryptography` (X25519, Ed25519, HKDF, ChaCha20-Poly1305); every byte of the wire format is checked.
+- `tools/test-tether.sh`: boots the guest; a **Python implementation of both roles** (`tools/tether_peer.py`) connects to the guest `tetherd` (wrong pinned key, unauthorised user, a command, a file relayed byte-exactly) and the guest `tether` connects to Python servers (first use, remembered key, changed key refused, user refused, unknown host refused).
+- Mutation checks (each broke the code on purpose and a test failed): host signature unchecked, unauthorised users admitted, user signature unchecked, pinned key not compared, receive counter not advanced, low-order point accepted, transcript hash without the server hello (found a real test gap, now covered), ephemeral key kept.
+- Not independently audited. Not verified on real hardware or VirtualBox.
 
 Tether is deliberately **not** OpenSSH-compatible: a new, small protocol is easier to implement correctly and audit than the SSH family, and it lets Caldera design for its own capability model. (Interoperating with OpenSSH, if wanted later, would be a separate compatibility server.)
 
@@ -30,4 +42,4 @@ First connection to a host records its key in `~/.tether/known_hosts` (trust on 
 1. **Crypto library** (`kernel/crypto/` or `user/crypto/`, sans-I/O, tested against the RFC vectors and with independent oracles such as the host's OpenSSL/Python): SHA-256 → HMAC/HKDF → ChaCha20-Poly1305 → X25519 → Ed25519. *SHA-256 is first because updates need it.*
 2. Wire format and a pure state machine for the handshake (host-tested, fuzzed, with a deliberately-corrupting peer).
 3. `tether` client and `tetherd` server on the socket calls; file copy `tether-cp` after the shell works.
-4. Prerequisites in the kernel: `poll`, a pty pair, signals (Ctrl-C), a random-number source (virtio-rng + timer jitter fallback; **never ship with a weak RNG**).
+4. Prerequisites in the kernel: `poll`, a pty pair, signals (Ctrl-C) (**still missing**), and a random-number source (**done**: virtio-rng, never a weak fallback; `docs/RANDOM.md`).

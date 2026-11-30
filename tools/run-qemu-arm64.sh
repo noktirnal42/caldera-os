@@ -25,6 +25,8 @@ fi
 NETDEV=user,id=vnet0
 [[ -n "${CALDERA_HOSTFWD:-}" ]] && NETDEV="user,id=vnet0,hostfwd=tcp:127.0.0.1:${CALDERA_HOSTFWD}-:8080"
 NET_ARGS=(-global virtio-mmio.force-legacy=false -netdev "$NETDEV" -device virtio-net-device,netdev=vnet0)
+# The host random source for the kernel's generator. CALDERA_NO_RNG=1 omits it (used to test the "not seeded" path: getrandom must refuse).
+[[ -z "${CALDERA_NO_RNG:-}" ]] && NET_ARGS+=(-object rng-random,filename=/dev/urandom,id=rng0 -device virtio-rng-device,rng=rng0)
 # CALDERA_MONITOR=/path/to/socket exposes the QEMU monitor (used by tools/screenshot-arm64.sh)
 MONITOR_ARGS=(-monitor none)
 [[ -n "${CALDERA_MONITOR:-}" ]] && MONITOR_ARGS=(-monitor "unix:$CALDERA_MONITOR,server,nowait")

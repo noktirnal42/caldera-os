@@ -36,6 +36,7 @@ enum {
     CALDERA_SYS_SOCKTIMEOUT = 30, /* (fd, milliseconds) how long blocking calls on this socket wait (default 30000; 0 = no limit) */
     CALDERA_SYS_LISTEN = 31,      /* (fd, port) TCP: accept connections on this port (one waiting connection at a time) */
     CALDERA_SYS_ACCEPT = 32,      /* (fd) wait for a connection; returns a new socket descriptor for it (the listening one keeps listening) */
+    CALDERA_SYS_GETRANDOM = 34,   /* (buf*, len, flags) fills up to 256 random bytes and returns the count; E_NORANDOM until the kernel holds a hardware seed unless CALDERA_GRND_WEAK; see docs/RANDOM.md */
     CALDERA_SYS_KILL = 33         /* (pid) end a running child of the caller; wait() then reports it as killed. E_NOCHILD if it is not one, E_AGAIN if it is inside the kernel doing work that cannot be abandoned (try again) */
 };
 #define CALDERA_SLEEP_MAX_MS 3600000ull
@@ -59,6 +60,9 @@ enum {
 #define CALDERA_E_TIMEDOUT (-18)  /* a socket operation waited too long */
 #define CALDERA_E_CONNREFUSED (-19) /* TCP connection refused or reset */
 #define CALDERA_E_NONET (-20)     /* no network interface is configured */
+#define CALDERA_E_NORANDOM (-21)  /* getrandom: the kernel has no hardware-seeded generator (no virtio-rng); use CALDERA_GRND_WEAK only for non-secret data */
+#define CALDERA_GRND_WEAK 1u      /* getrandom flag: accept output not backed by a hardware seed. Never use it for keys, nonces that must be unpredictable, or challenges. */
+#define CALDERA_GETRANDOM_MAX 256u
 #define CALDERA_RIGHT_SEND 1u
 #define CALDERA_RIGHT_RECV 2u
 #define CALDERA_RECV_WAIT 1u

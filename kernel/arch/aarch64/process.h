@@ -93,6 +93,8 @@ typedef struct {
     int (*sleep_ms)(UINT64 ms);                         /* sleep the calling task; 0 if it cannot */
     INT64 (*kill)(caldera_process *parent, UINT64 pid);   /* 0: the kill call returns E_NOSYS */
     const caldera_net_ops *net;                         /* 0: no network, the socket calls return E_NONET */
+    /* Fill `buf` (kernel memory) with `len` <= CALDERA_GETRANDOM_MAX random bytes. 0, or CALDERA_E_NORANDOM / another error. 0 callback: getrandom returns E_NOSYS. */
+    int (*getrandom)(void *buf, UINT64 len, UINT32 flags);
 } caldera_sys_ops;
 
 /* Run one syscall for `p`. `args` are x0-x5. Returns the value for x0. */

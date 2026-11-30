@@ -8,6 +8,7 @@
 #include "user_test.h"
 #include "virtio_probe.h"
 #include "net_bringup.h"
+#include "rng_kernel.h"
 #include "framebuffer.h"
 #include "desktop_show.h"
 #include "timer.h"
@@ -261,6 +262,16 @@ void kernel_main(CALDERA_HANDOFF *handoff) {
     else serial("CALDERA ARM64: task sleep and idle test failed\r\n");
     if (caldera_lock_yield_test()) serial("CALDERA ARM64: yield/sleep while holding a lock is refused and reported\r\n");
     else serial("CALDERA ARM64: lock yield check failed\r\n");
+    if (pmm.bitmap && caldera_mmu_kernel_pt()) {
+        caldera_rng_report rr;
+        if (caldera_rng_kernel_init(&pmm, &rr)) {
+            serial("CALDERA ARM64: random source ready: virtio-rng hardware seed, bytes="); hex64(rr.hardware_bytes);
+            serial(" (plus timer jitter as extra weak input; the bytes are only as trustworthy as the host)\r\n");
+        } else {
+            serial("CALDERA ARM64: random source NOT SEEDED: no usable virtio-rng device"); serial(rr.device_found ? " (one was found but failed)" : "");
+            serial("; timer jitter is mixed in but never counts, getrandom refuses unless CALDERA_GRND_WEAK is passed, and no key may be generated\r\n");
+        }
+    }
     if (pmm.bitmap && caldera_mmu_kernel_pt()) {
         caldera_virtio_report vr;
         UINT32 bad = caldera_virtio_probe_all(&pmm, &vr);

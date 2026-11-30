@@ -32,11 +32,12 @@ Everything below runs only on QEMU's ARM64 `virt` machine today. Nothing has run
 |---|---|---|
 | virtio-net, ARP, IPv4, ICMP, UDP, DHCP, DNS (A), TCP | Done | verified against QEMU's DHCP/DNS and the host's TCP/UDP; no fragmentation, no congestion control |
 | HTTP/1.1 client (plain HTTP) | Done | kernel parser plus a user program `fetch` (GET, chunked, -o file);  Content-Length, chunked, read-until-close; no redirects, compression, keep-alive or TLS; verified against a real Python server |
+| Random numbers (`getrandom`, virtio-rng seed, never a weak fallback) | Done (QEMU only) | `docs/RANDOM.md`; no reseeding, no real-hardware RNG yet |
 | TLS 1.3, certificate validation, trust store | Not started | needed for almost everything on today's internet |
 | IPv6, mDNS/DNS-SD, NTP, DHCPv6, firewall, routing table | Not started | |
 | Wi-Fi, Bluetooth, Ethernet drivers for real NICs | Not started | Wi-Fi needs vendor firmware and a full 802.11 + WPA stack |
 | Sockets API for applications | Partial | descriptors from `socket`: TCP client and server (`connect`, `listen`/`accept` with one waiting connection, read/write/close) and UDP (`bind`, `sendto`, `recvfrom`) with per-socket timeouts, gated by a network right; 8 sockets system-wide. Still missing: a real accept backlog, `select`/poll, non-blocking mode, socket options, IPv6, raw sockets, per-process limits |
-| Remote login (Tether, `docs/TETHER.md`), VPN, remote desktop | Not started | design written; SHA-256/512, HMAC, ChaCha20-Poly1305, X25519 and Ed25519 are done (RFC vectors + Python cross-checks); HKDF, a random source, the handshake, `poll` and a pty are still needed |
+| Remote login (Tether, `docs/TETHER.md`), VPN, remote desktop | Partial | handshake, encrypted records and a non-interactive command channel work between the guest and an independent Python implementation (`docs/TETHER.md`); needs `poll`, a pty and signals for an interactive shell, then channels, file copy, rekeying |
 
 ## 4. Hardware drivers
 | Area | Status | Notes |

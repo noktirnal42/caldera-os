@@ -12,12 +12,16 @@ mkdir -p "$OUT"
 "$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic -Wall -Wextra -Werror -I kernel -I user -c user/libc.c -o "$OUT/libc.o"
 # programs that link extra freestanding modules from kernel/
 typeset -A EXTRA
+TETHER_OBJS="$OUT/sha256.o $OUT/sha512.o $OUT/ed25519.o $OUT/x25519.o $OUT/hkdf.o $OUT/chacha20poly1305.o $OUT/tethercore.o"
 EXTRA[update]="$OUT/sha256.o $OUT/update_manifest.o $OUT/sha512.o $OUT/ed25519.o"
-for m in sha512 ed25519; do "$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic -Wall -Wextra -Werror -I kernel -c kernel/crypto/$m.c -o "$OUT/$m.o"; done
+for m in sha512 ed25519 x25519 hkdf chacha20poly1305; do "$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic -Wall -Wextra -Werror -I kernel -c kernel/crypto/$m.c -o "$OUT/$m.o"; done
 "$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic -Wall -Wextra -Werror -I kernel -c kernel/crypto/sha256.c -o "$OUT/sha256.o"
 "$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic -Wall -Wextra -Werror -I kernel -c kernel/update_manifest.c -o "$OUT/update_manifest.o"
-for prog in ping ipcecho echo evil isolate spin hello init cat ls wc mkdir rm cp grep head pwd tail sort uniq touch mv tee find tr cut seq basename dirname sed sleep uptime diff nc host fetch httpd update sh; do
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic -Wall -Wextra -Werror -I kernel -c kernel/tether.c -o "$OUT/tethercore.o"
+EXTRA[tether]="$TETHER_OBJS"
+EXTRA[tetherd]="$TETHER_OBJS"
+for prog in ping ipcecho echo evil isolate spin hello init cat ls wc mkdir rm cp grep head pwd tail sort uniq touch mv tee find tr cut seq basename dirname sed sleep uptime diff nc host fetch httpd update random tether tetherd sh; do
   "$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic \
-        -Wall -Wextra -Werror -I kernel -I user -c "user/$prog.c" -o "$OUT/$prog.o"
+        -Wall -Wextra -Werror -I kernel -I user -I kernel -c "user/$prog.c" -o "$OUT/$prog.o"
   ld.lld -m aarch64elf -nostdlib -z max-page-size=4096 -z common-page-size=4096 -T user/user.ld "$OUT/crt0.o" "$OUT/$prog.o" "$OUT/libc.o" ${=EXTRA[$prog]:-} -o "$OUT/$prog.elf"
 done

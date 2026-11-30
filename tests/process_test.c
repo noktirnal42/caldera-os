@@ -48,7 +48,9 @@ static UINT64 fake_now = 12345, last_sleep; static int sleep_ok = 1;
 static UINT64 f_now(void) { return fake_now; }
 static int f_sleep(UINT64 ms) { last_sleep = ms; return sleep_ok; }
 static INT64 f_kill(caldera_process *parent, UINT64 pid) { (void)parent; return (INT64)pid + 1000; }
-static const caldera_sys_ops OPS = { f_console, f_block, f_wake, f_yield, f_exit, f_spawn, &test_vfs, f_wait, f_now, f_sleep, f_kill, 0 };
+static UINT32 rnd_flags_seen; static int rnd_ret, rnd_calls;
+static int f_getrandom(void *buf, UINT64 len, UINT32 flags) { ++rnd_calls; rnd_flags_seen = flags; if (rnd_ret) return rnd_ret; for (UINT64 i = 0; i < len; ++i) ((UINT8 *)buf)[i] = (UINT8)(0xA0 + i); return 0; }
+static const caldera_sys_ops OPS = { f_console, f_block, f_wake, f_yield, f_exit, f_spawn, &test_vfs, f_wait, f_now, f_sleep, f_kill, 0, f_getrandom };
 
 static UINT8 image[4096 * 5];
 static UINT64 make_image(UINT32 text_pages, UINT32 data_pages, UINT32 entry) {
@@ -203,6 +205,24 @@ static void test_syscalls(void) {
         }
         caldera_sys_ops none = OPS; none.now_ms = 0; none.sleep_ms = 0;
         assert(caldera_syscall(p, CALDERA_SYS_TIME, t, &none) == CALDERA_E_NOSYS && caldera_syscall(p, CALDERA_SYS_SLEEP, t, &none) == CALDERA_E_NOSYS);
+    }
+    {   /* getrandom: arguments are validated before any randomness is consumed; the kernel's answer reaches user memory only on success */
+        UINT64 g[6] = { CALDERA_USER_TOP - 128, 32, 0 }, mem[1]; UINT8 back[40]; (void)mem;
+        assert(caldera_syscall(p, CALDERA_SYS_GETRANDOM, g, &OPS) == 32 && rnd_calls == 1 && rnd_flags_seen == 0);
+        assert(caldera_process_copy_in(p, back, g[0], 32)); for (int i = 0; i < 32; ++i) assert(back[i] == (UINT8)(0xA0 + i));
+        g[2] = CALDERA_GRND_WEAK; assert(caldera_syscall(p, CALDERA_SYS_GETRANDOM, g, &OPS) == 32 && rnd_flags_seen == CALDERA_GRND_WEAK);
+        g[2] = 2; assert(caldera_syscall(p, CALDERA_SYS_GETRANDOM, g, &OPS) == CALDERA_E_INVAL);                   /* unknown flag */
+        g[2] = 0; g[1] = CALDERA_GETRANDOM_MAX + 1; assert(caldera_syscall(p, CALDERA_SYS_GETRANDOM, g, &OPS) == CALDERA_E_INVAL);
+        int calls = rnd_calls;
+        g[1] = 8; g[0] = 0x48000000ULL; assert(caldera_syscall(p, CALDERA_SYS_GETRANDOM, g, &OPS) == CALDERA_E_FAULT && rnd_calls == calls);   /* checked first */
+        g[0] = CALDERA_USER_TOP - 4; g[1] = 8; assert(caldera_syscall(p, CALDERA_SYS_GETRANDOM, g, &OPS) == CALDERA_E_FAULT && rnd_calls == calls);   /* runs off the end */
+        g[0] = CALDERA_USER_TOP - 128; g[1] = 0; assert(caldera_syscall(p, CALDERA_SYS_GETRANDOM, g, &OPS) == 0);
+        UINT8 zero[8] = {0}; assert(caldera_process_copy_out(p, CALDERA_USER_TOP - 64, zero, 8));
+        g[0] = CALDERA_USER_TOP - 64; g[1] = 8; rnd_ret = CALDERA_E_NORANDOM;
+        assert(caldera_syscall(p, CALDERA_SYS_GETRANDOM, g, &OPS) == CALDERA_E_NORANDOM);                           /* the refusal is passed through */
+        assert(caldera_process_copy_in(p, back, g[0], 8)); for (int i = 0; i < 8; ++i) assert(back[i] == 0);        /* and nothing was written */
+        rnd_ret = 0;
+        caldera_sys_ops nr = OPS; nr.getrandom = 0; assert(caldera_syscall(p, CALDERA_SYS_GETRANDOM, g, &nr) == CALDERA_E_NOSYS);
     }
     assert(caldera_syscall(0, 1, a, &OPS) == CALDERA_E_INVAL && caldera_syscall(p, 1, 0, &OPS) == CALDERA_E_INVAL && caldera_syscall(p, 1, a, 0) == CALDERA_E_INVAL);
 

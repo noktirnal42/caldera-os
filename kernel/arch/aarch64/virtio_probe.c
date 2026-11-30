@@ -19,7 +19,7 @@ static const caldera_virtio_ops MMIO_OPS = { mmio_read, mmio_write };
 
 static const char *kind(UINT32 id) {
     switch (id) {
-    case VIRTIO_ID_NET: return "net"; case VIRTIO_ID_BLOCK: return "block"; case VIRTIO_ID_CONSOLE: return "console";
+    case VIRTIO_ID_NET: return "net"; case VIRTIO_ID_BLOCK: return "block"; case VIRTIO_ID_CONSOLE: return "console"; case VIRTIO_ID_RNG: return "rng";
     case VIRTIO_ID_GPU: return "gpu"; case VIRTIO_ID_INPUT: return "input"; case VIRTIO_ID_SOUND: return "sound";
     default: return "other";
     }

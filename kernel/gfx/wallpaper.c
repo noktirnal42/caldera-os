@@ -51,6 +51,15 @@ void caldera_gfx_wallpaper(const caldera_surface *s, int x0, int y0, int w, int 
                 }
             }
             rock = mix(rock, 0x3A1C10u, vert / 5);                                                    /* warm haze */
+            /* The smoldering horizon of the moodboard: heat gathers under the top bar and thins out over the first third of the screen, broken
+             * into drifting clouds by the terrain noise, with the fissures glowing brighter inside it. */
+            int32_t sky = 256 - vert * 3;
+            if (sky > 0) {
+                int32_t cloud = fbm(nx / 2 + 9000, ny / 2 + 7000, seed + 11) >> 8;                       /* 0..255, broad slow shapes */
+                int32_t amt = sky * sky / 256 * (60 + cloud * 3 / 4) / 256;                              /* quadratic fade, 0..~60% at the very top */
+                rock = mix(rock, 0x8A3A14u, amt * 140 / 256);
+                if (d < halo_w) rock = mix(rock, CAL_EMBER, amt * (halo_w - d) / halo_w * 90 / 256);   /* the fissures catch the heat */
+            }
             caldera_gfx_fill(s, x, y, 2, 2, rock);
         }
     }

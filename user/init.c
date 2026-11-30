@@ -474,6 +474,34 @@ int main(int argc, char **argv) {
                   check(hp > 0, "start httpd");
                   if (hp > 0) { sys_wait(hp, &status); check_eq(status, 0, "httpd ran and stopped normally"); }
               } }
+            /* Tether, only when the test harness asks (it needs a peer outside the guest): see tools/test-tether.sh */
+            { caldera_user_stat tst;
+              if (sys_stat("/ETC/TETHERD.ON", &tst) == 0) {
+                  char *td[] = { "tetherd", "-n", "4", "-p", "8080", 0 };
+                  int64_t tp = sys_spawn("/BIN/TETHERD.ELF", td, CALDERA_CAP_NET | CALDERA_CAP_SPAWN);
+                  check(tp > 0, "start tetherd");
+                  if (tp > 0) { sys_wait(tp, &status); check_eq(status, 0, "tetherd served its connection and stopped normally"); }
+                  if (!fails) printf("init: tetherd served a session\n");
+              }
+              if (sys_stat("/ETC/TETHERC.ON", &tst) == 0) {
+                  spawn_caps = CALDERA_CAP_NET;
+                  char *t1[] = { "tether", "-y", "-p", "18084", "10.0.2.2", "hello", "from", "guest", 0 };
+                  n = run_capture("/BIN/TETHER.ELF", t1, -1, out, sizeof out, &status);
+                  check(status == 0 && n == 19 && !strcmp(out, "python says: hello\n"), "tether runs a command on a host server and returns its output and status");
+                  char *t2[] = { "tether", "-p", "18084", "10.0.2.2", "again", 0 };
+                  n = run_capture("/BIN/TETHER.ELF", t2, -1, out, sizeof out, &status);
+                  check(status == 7 && n == 19 && !strcmp(out, "python says: again\n"), "the remembered host key is accepted and the exit status is passed through");
+                  n = run_capture("/BIN/TETHER.ELF", t2, -1, out, sizeof out, &status);
+                  check(status == 5 && n == 0, "a changed host key is refused");
+                  char *t3[] = { "tether", "-y", "-p", "18085", "10.0.2.2", "x", 0 };
+                  n = run_capture("/BIN/TETHER.ELF", t3, -1, out, sizeof out, &status);
+                  check(status == 6 && n == 0, "a server that refuses our user key is reported");
+                  char *t4[] = { "tether", "-p", "18086", "10.0.2.2", "x", 0 };
+                  n = run_capture("/BIN/TETHER.ELF", t4, -1, out, sizeof out, &status);
+                  check(status == 5 && n == 0, "an unknown host is refused without -y");
+                  spawn_caps = 0;
+                  if (!fails) printf("init: tether client ok\n");
+              } }
             /* name lookup through the same sockets */
             char *host_args[] = { "host", "example.com", 0 };
             spawn_caps = CALDERA_CAP_NET;
@@ -582,6 +610,38 @@ int main(int argc, char **argv) {
     /* the table and descriptors are usable again after all of that */
     pid = sys_spawn("/BIN/HELLO.ELF", hello41, 0);
     check_eq(sys_wait(pid, &status), 0, "reuse"); check_eq(status, 42, "reuse exit code");
+    /* --- random numbers: getrandom is hardware-seeded or it refuses --- */
+    { uint8_t ra[64], rb[64], big[4];
+      int64_t r0 = sys_getrandom(ra, 32, 0);
+      int seeded = r0 == 32;
+      check(seeded || r0 == CALDERA_E_NORANDOM, "getrandom either works or says E_NORANDOM");
+      check_eq(sys_getrandom(ra, 257, CALDERA_GRND_WEAK), CALDERA_E_INVAL, "getrandom refuses more than 256 bytes");
+      check_eq(sys_getrandom(ra, 8, 2), CALDERA_E_INVAL, "getrandom refuses unknown flags");
+      check_eq(sys_getrandom((void *)0x48000000ULL, 8, CALDERA_GRND_WEAK), CALDERA_E_FAULT, "getrandom refuses a kernel pointer");
+      check_eq(sys_getrandom(big, 0, 0), seeded ? 0 : CALDERA_E_NORANDOM, "getrandom of zero bytes");
+      int64_t w = sys_getrandom(rb, 64, CALDERA_GRND_WEAK);
+      check_eq(w, 64, "getrandom with the weak flag always answers");
+      if (seeded) {
+          check_eq(sys_getrandom(ra, 64, 0), 64, "getrandom 64 bytes");
+          int diff = 0, zero = 1, bits = 0;
+          for (int i = 0; i < 64; ++i) { if (ra[i] != rb[i]) ++diff; if (ra[i]) zero = 0; for (int b = 0; b < 8; ++b) bits += (ra[i] >> b) & 1; }
+          check(!zero && diff > 40, "two getrandom reads differ and are not zero");
+          check(bits > 170 && bits < 342, "getrandom bit balance is plausible");     /* 512 bits: mean 256, sd 11.3: about 7.5 sd of slack */
+          char *r32[] = { "random", "32", 0 }; char first[128];
+          n = run_capture("/BIN/RANDOM.ELF", r32, -1, out, sizeof out, &status);
+          check(n == 65 && status == 0, "the random utility prints 32 bytes as hex");
+          for (int i = 0; i < 65; ++i) first[i] = out[i]; first[65] = 0;
+          n = run_capture("/BIN/RANDOM.ELF", r32, -1, out, sizeof out, &status);
+          check(n == 65 && status == 0 && strcmp(first, out) != 0, "two runs of the random utility differ");
+          for (int i = 0; i < 64; ++i) if (!((out[i] >= '0' && out[i] <= '9') || (out[i] >= 'a' && out[i] <= 'f'))) { check(0, "random prints lowercase hex"); break; }
+          if (!fails) printf("init: random ok (hardware-seeded)\n");
+      } else {
+          char *r8[] = { "random", "8", 0 };
+          n = run_capture("/BIN/RANDOM.ELF", r8, -1, out, sizeof out, &status);
+          check(n == 0 && status == 2, "the random utility refuses without a hardware seed");
+          if (!fails) printf("init: random refused without a hardware seed, as designed\n");
+      } }
+
     printf(fails ? "init: %d check(s) FAILED\n" : "init: processes, pipes, files, directories and the utilities all ok\n", fails);
     return fails;
 }
