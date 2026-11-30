@@ -20,6 +20,8 @@ typedef void *EFI_HANDLE;
 #define EFI_LOADER_DATA 4U
 #define EFI_LOCATE_BY_PROTOCOL 2U
 #define EFI_FILE_MODE_READ 0x0000000000000001ULL
+#define EFI_FILE_MODE_WRITE 0x0000000000000002ULL
+#define EFI_FILE_MODE_CREATE 0x8000000000000000ULL
 
 typedef struct {
     UINT64 Signature;
@@ -154,19 +156,22 @@ typedef struct EFI_FILE_PROTOCOL EFI_FILE_PROTOCOL;
 typedef EFI_STATUS (*EFI_FILE_OPEN)(EFI_FILE_PROTOCOL *, EFI_FILE_PROTOCOL **, CHAR16 *, UINT64, UINT64);
 typedef EFI_STATUS (*EFI_FILE_CLOSE)(EFI_FILE_PROTOCOL *);
 typedef EFI_STATUS (*EFI_FILE_READ)(EFI_FILE_PROTOCOL *, UINTN *, void *);
+typedef EFI_STATUS (*EFI_FILE_WRITE)(EFI_FILE_PROTOCOL *, UINTN *, void *);
+typedef EFI_STATUS (*EFI_FILE_DELETE)(EFI_FILE_PROTOCOL *);
+typedef EFI_STATUS (*EFI_FILE_FLUSH)(EFI_FILE_PROTOCOL *);
 
 struct EFI_FILE_PROTOCOL {
     UINT64 Revision;
     EFI_FILE_OPEN Open;
     EFI_FILE_CLOSE Close;
-    void *Delete;
+    EFI_FILE_DELETE Delete;
     EFI_FILE_READ Read;
-    void *Write;
+    EFI_FILE_WRITE Write;
     void *GetPosition;
     void *SetPosition;
     void *GetInfo;
     void *SetInfo;
-    void *Flush;
+    EFI_FILE_FLUSH Flush;
     void *OpenEx;
     void *ReadEx;
     void *WriteEx;

@@ -32,5 +32,5 @@ void caldera_mmu_activate(UINT64 root);
 /* Linker-provided image layout, page aligned. */
 extern char __caldera_text_start[], __caldera_text_end[], __caldera_rodata_end[], __caldera_image_end[];
 /* Top of the boot stack set in entry.S; the page at __caldera_image_end is an unmapped guard below it. */
-#define CALDERA_BOOT_STACK_TOP 0x42100000ULL
+#define CALDERA_BOOT_STACK_TOP 0x42140000ULL
 #endif

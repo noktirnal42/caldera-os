@@ -2,8 +2,9 @@
 set -euo pipefail
 ROOT_DIR="${0:A:h}/.."
 OUT="$ROOT_DIR/build/arm64"
+ESP_DIR="${CALDERA_ESP:-$OUT/esp}"
 FIRMWARE="${QEMU_SHARE:-/opt/homebrew/opt/qemu/share/qemu}"
-test -f "$OUT/esp/EFI/BOOT/BOOTAA64.EFI"
+[[ -n "${CALDERA_ESP_IMAGE:-}" ]] || test -f "$ESP_DIR/EFI/BOOT/BOOTAA64.EFI"
 VIRTIO_ARGS=()
 if [[ -f "$OUT/virtio-rw.img" && -f "$OUT/virtio-ro.img" ]]; then
   # Modern (v2) virtio-mmio transports; snapshot=on keeps the host images pristine, writes go to a temporary file.
@@ -30,8 +31,11 @@ NET_ARGS=(-global virtio-mmio.force-legacy=false -netdev "$NETDEV" -device virti
 # CALDERA_MONITOR=/path/to/socket exposes the QEMU monitor (used by tools/screenshot-arm64.sh)
 MONITOR_ARGS=(-monitor none)
 [[ -n "${CALDERA_MONITOR:-}" ]] && MONITOR_ARGS=(-monitor "unix:$CALDERA_MONITOR,server,nowait")
+# CALDERA_ESP_IMAGE=/path/to/raw-fat.img boots a real writable disk image instead of the emulated directory (used by tools/test-ab.sh: the loader writes BOOT.CFG)
+ESP_DRIVE=(format=raw,file=fat:rw:"$ESP_DIR",if=none,id=esp)
+[[ -n "${CALDERA_ESP_IMAGE:-}" ]] && ESP_DRIVE=(format=raw,file="$CALDERA_ESP_IMAGE",if=none,id=esp)
 exec qemu-system-aarch64 "${VIRTIO_ARGS[@]}" "${NET_ARGS[@]}" -machine virt,gic-version=2 -cpu cortex-a72 -m 512M \
   -drive if=pflash,format=raw,readonly=on,file="$FIRMWARE/edk2-aarch64-code.fd" \
-  -drive format=raw,file=fat:rw:"$OUT/esp",if=none,id=esp \
+  -drive "${ESP_DRIVE[@]}" \
   -device virtio-blk-pci,drive=esp -device ramfb \
   -serial stdio "${MONITOR_ARGS[@]}" -display "${CALDERA_DISPLAY:-none}"

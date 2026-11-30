@@ -2,7 +2,7 @@
 .global _start
 _start:
     msr spsel, #1
-    ldr x1, =0x42100000
+    ldr x1, =0x42140000
     mov sp, x1
     bl kernel_main
 1:  wfi

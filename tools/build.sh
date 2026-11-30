@@ -55,13 +55,16 @@ echo "[3/5] Building UEFI loader"
     -I bootloader \
     -c bootloader/main.c \
     -o "$OBJ_DIR/loader.o"
+for m in kernel/bootcfg kernel/crypto/sha256; do
+"$CC" -target x86_64-pc-win32-coff -ffreestanding -fno-builtin -fno-pic -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone -fshort-wchar -O2 -c $m.c -o "$OBJ_DIR/loader_$(basename $m).o"
+done
 "$LLD_LINK" \
     /subsystem:efi_application \
     /entry:efi_main \
     /nodefaultlib \
     /machine:x64 \
     /out:"$BUILD_DIR/BOOTX64.EFI" \
-    "$OBJ_DIR/loader.o"
+    "$OBJ_DIR/loader.o" "$OBJ_DIR/loader_bootcfg.o" "$OBJ_DIR/loader_sha256.o"
 cp "$BUILD_DIR/BOOTX64.EFI" "$ESP_DIR/EFI/BOOT/BOOTX64.EFI"
 
 echo "[4/5] Inspecting artifacts"

@@ -150,7 +150,12 @@ if command -v openssl >/dev/null; then
 clang -std=c11 -Wall -Wextra -Werror -D_DEFAULT_SOURCE $SAN -I kernel tests/tls_host_client.c kernel/tls.c kernel/x509.c kernel/crypto/x25519.c kernel/crypto/hkdf.c kernel/crypto/sha256.c kernel/crypto/sha512.c kernel/crypto/chacha20poly1305.c kernel/crypto/ecdsa.c kernel/crypto/bignum.c -o build/tests/tls_host_client
 python3 -I tools/test-tls.py build/tests/tls_host_client 25 | tail -8
 fi
-clang -std=c11 -Wall -Wextra -Werror tests/gfx_test.c kernel/gfx/gfx.c kernel/gfx/desktop.c kernel/gfx/wallpaper.c -o build/tests/gfx_test
+clang -std=c11 -Wall -Wextra -Werror $SAN tests/wm_test.c kernel/gfx/wm.c -o build/tests/wm_test
+build/tests/wm_test
+clang -std=c11 -Wall -Wextra -Werror tests/bootcfg_test.c kernel/bootcfg.c -o build/tests/bootcfg_test_plain
+clang -std=c11 -Wall -Wextra -Werror $SAN tests/bootcfg_test.c kernel/bootcfg.c -o build/tests/bootcfg_test
+build/tests/bootcfg_test
+clang -std=c11 -Wall -Wextra -Werror tests/gfx_test.c kernel/gfx/gfx.c kernel/gfx/desktop.c kernel/gfx/wallpaper.c kernel/gfx/wm.c -o build/tests/gfx_test
 build/tests/gfx_test
 clang -std=c11 -Wall -Wextra -Werror tests/hkdf_test.c kernel/crypto/hkdf.c kernel/crypto/sha256.c -o build/tests/hkdf_test
 build/tests/hkdf_test > build/tests/hkdf.out

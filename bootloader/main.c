@@ -1,4 +1,6 @@
 #include "uefi.h"
+#include "../kernel/bootcfg.h"
+#include "../kernel/crypto/sha256.h"
 
 static EFI_SYSTEM_TABLE *g_system_table;
 static EFI_HANDLE g_image_handle;
@@ -17,7 +19,41 @@ static EFI_STATUS locate(EFI_GUID *guid, void **interface) {
     return g_system_table->BootServices->LocateProtocol(guid, 0, interface);
 }
 
-static EFI_STATUS load_kernel(EFI_PHYSICAL_ADDRESS *kernel_address, UINTN *kernel_size) {
+#define CFG_PATH L"\\EFI\\CALDERA\\BOOT.CFG"
+static EFI_FILE_PROTOCOL *open_root(void) {
+    EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *fs = 0; EFI_FILE_PROTOCOL *root = 0; EFI_LOADED_IMAGE_PROTOCOL *li = 0;
+    if (failed(g_system_table->BootServices->HandleProtocol(g_image_handle, (EFI_GUID *)&EFI_LOADED_IMAGE_PROTOCOL_GUID, (void **)&li)) || !li || !li->DeviceHandle) return 0;
+    if (failed(g_system_table->BootServices->HandleProtocol(li->DeviceHandle, (EFI_GUID *)&EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID, (void **)&fs)) || !fs) return 0;
+    if (failed(fs->OpenVolume(fs, &root))) return 0;
+    return root;
+}
+/* BOOT.CFG: read it (missing or damaged means "active A"), and write it back whole (delete + create: a shorter file must not keep an old tail). */
+static int read_cfg(caldera_bootcfg *cfg) {
+    static char text[BOOTCFG_MAX_BYTES + 1];
+    EFI_FILE_PROTOCOL *root = open_root(), *f = 0; bootcfg_default(cfg);
+    if (!root) return 0;
+    static CHAR16 path[] = CFG_PATH;
+    if (failed(root->Open(root, &f, path, EFI_FILE_MODE_READ, 0)) || !f) { root->Close(root); return 0; }
+    UINTN n = sizeof text; EFI_STATUS st = f->Read(f, &n, text); f->Close(f); root->Close(root);
+    if (failed(st) || n == 0 || n > BOOTCFG_MAX_BYTES) return 0;
+    if (bootcfg_parse(text, n, cfg) != BOOTCFG_OK) { bootcfg_default(cfg); output(L"Caldera loader: BOOT.CFG is damaged; using slot A.\r\n"); return 0; }
+    return 1;
+}
+static int write_cfg(const caldera_bootcfg *cfg) {
+    static char text[BOOTCFG_MAX_BYTES + 1];
+    UINTN n = bootcfg_format(cfg, text, sizeof text); if (!n) return 0;
+    EFI_FILE_PROTOCOL *root = open_root(), *f = 0; if (!root) return 0;
+    static CHAR16 path[] = CFG_PATH;
+    if (!failed(root->Open(root, &f, path, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0)) && f) f->Delete(f);      /* Delete also closes the handle */
+    f = 0;
+    EFI_STATUS st = root->Open(root, &f, path, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE, 0);
+    int ok = 0;
+    if (!failed(st) && f) { UINTN w = n; ok = !failed(f->Write(f, &w, text)) && w == n; if (f->Flush) f->Flush(f); f->Close(f); }
+    root->Close(root);
+    return ok;
+}
+
+static EFI_STATUS load_kernel(CHAR16 *path, const UINT8 *want_hash, EFI_PHYSICAL_ADDRESS *kernel_address, UINTN *kernel_size) {
     EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *file_system = 0;
     EFI_FILE_PROTOCOL *root = 0;
     EFI_FILE_PROTOCOL *kernel_file = 0;
@@ -37,7 +73,6 @@ static EFI_STATUS load_kernel(EFI_PHYSICAL_ADDRESS *kernel_address, UINTN *kerne
         return status;
     }
 
-    CHAR16 path[] = L"\\EFI\\CALDERA\\KERNEL.BIN";
     status = root->Open(root, &kernel_file, path, EFI_FILE_MODE_READ, 0);
     if (failed(status) || !kernel_file) {
         root->Close(root);
@@ -60,13 +95,17 @@ static EFI_STATUS load_kernel(EFI_PHYSICAL_ADDRESS *kernel_address, UINTN *kerne
     if (failed(status) || bytes_read == 0 || bytes_read == capacity) {
         return status ? status : (EFI_STATUS)1;
     }
+    if (want_hash) {                                                                 /* a corrupt or swapped slot is never booted */
+        UINT8 digest[32]; caldera_sha256(staging, bytes_read, digest);
+        if (!caldera_digest_equal(digest, want_hash, 32)) return (EFI_STATUS)0x800000000000001AULL;     /* EFI_SECURITY_VIOLATION */
+    }
 #ifdef CALDERA_ARM64
-    if (bytes_read > 0x80000) return (EFI_STATUS)0x8000000000000004ULL;   /* the file; its zeroed bss and the stack come on top, inside 1 MiB */
+    if (bytes_read > 0x80000) return (EFI_STATUS)0x8000000000000004ULL;   /* the file; its zeroed bss and the stack come on top, inside the reserved 1.25 MiB */
 #endif
 
 #ifdef CALDERA_ARM64
-    /* Reserve kernel image, zeroed BSS and a dedicated early stack: 1 MiB from 0x42000000. */
-    UINTN pages = 256;
+    /* Reserve kernel image, zeroed BSS and a dedicated early stack: 1.25 MiB from 0x42000000. */
+    UINTN pages = 320;
 #else
     UINTN pages = (bytes_read + 0xFFF) / 0x1000;
 #endif
@@ -163,11 +202,30 @@ EFI_STATUS efi_main(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *system_table) {
 
     EFI_PHYSICAL_ADDRESS kernel_address = 0;
     UINTN kernel_size = 0;
-    EFI_STATUS status = load_kernel(&kernel_address, &kernel_size);
+    EFI_STATUS status = (EFI_STATUS)1;
+    caldera_bootcfg cfg; int have_cfg = read_cfg(&cfg);
+    bootcfg_choice choice = bootcfg_choose(&cfg);
+    if (choice.must_write && !write_cfg(&cfg)) output(L"Caldera loader: warning: BOOT.CFG could not be updated.\r\n");
+    char slot = choice.slot; int trial = choice.trial;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        static CHAR16 path_a[] = L"\\EFI\\CALDERA\\KERNELA.BIN"; static CHAR16 path_b[] = L"\\EFI\\CALDERA\\KERNELB.BIN"; static CHAR16 path_legacy[] = L"\\EFI\\CALDERA\\KERNEL.BIN";
+        int k = slot == 'B';
+        status = load_kernel(k ? path_b : path_a, cfg.has_hash[k] ? cfg.hash[k] : 0, &kernel_address, &kernel_size);
+        if (failed(status) && !have_cfg && !k) status = load_kernel(path_legacy, 0, &kernel_address, &kernel_size);       /* a card made before slots existed */
+        if (!failed(status)) break;
+        static CHAR16 msg[] = L"Caldera loader: slot X could not be loaded or did not match its hash.\r\n"; msg[21] = (CHAR16)slot;
+        output(msg);
+        char next = bootcfg_slot_failed(&cfg, slot);
+        if (have_cfg || next) write_cfg(&cfg);
+        if (!next) break;
+        slot = next; trial = cfg.trial == slot;
+    }
     if (failed(status)) {
-        output(L"Caldera loader: KERNEL.BIN could not be loaded.\r\n");
+        output(L"Caldera loader: no bootable kernel.\r\n");
         return status;
     }
+    { static CHAR16 msg[] = L"Caldera loader: booting slot X (active)\r\n"; msg[29] = (CHAR16)slot;
+      if (trial) { static CHAR16 t[] = L"Caldera loader: booting slot X (TRIAL, N tries left after this)\r\n"; t[29] = (CHAR16)slot; t[39] = (CHAR16)('0' + cfg.tries); output(t); } else output(msg); }
 
     CALDERA_HANDOFF handoff = {0};
     if (!failed(graphics_status) && graphics && graphics->Mode && graphics->Mode->Info) {

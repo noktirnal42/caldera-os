@@ -1,4 +1,5 @@
 #include "gfx.h"
+#include "wm.h"
 /* The Caldera desktop scene, composed after the design target in docs/design/caldera-moodboard.png (the Strata workspace): a geothermal wallpaper,
  * a top bar with the broken-ring mark, the STRATA label and the workspace tabs, three dark windows (Vault, Field, Climate) and the command dock.
  * It is a static composition (a preview of the visual language), not a window system: nothing here reacts to input yet, and the window contents are
@@ -44,6 +45,48 @@ static void window(const caldera_surface *s, int x, int y, int w, int h, const c
     for (int i = 0; i < 3; ++i) { int bx = x + w - (3 - i) * 12 * sc; if (bx > title_end + 6 * sc) caldera_gfx_rect(s, bx, y + (tb - 6 * sc) / 2, 6 * sc, 6 * sc, 1, CAL_ASH); }   /* controls only where they fit */
 }
 
+/* The sample contents of the three preview windows, drawn inside whatever rectangle the window manager gave them. */
+static void draw_vault(const caldera_surface *s, int x, int y, int w, int h, int sc, int lh, int tb) {
+    /* Vault: the strata sidebar and the layer list */
+    { int sx = x + 8 * sc, sy = y + tb + 8 * sc, side = w * 28 / 100;
+      caldera_gfx_text(s, sx, sy, "STRATA", (unsigned)sc, 1, CAL_ASH); sy += lh + 2;
+      static const char *items[] = { "Root", "Projects", "Research", "Media", "Archives" };
+      for (int i = 0; i < 5 && sy + 8 * sc < y + h; ++i, sy += lh + 2 * sc) {
+          if (i == 1) { caldera_gfx_fill(s, x + 2, sy - 3, side + 10 * sc, lh + 2, 0x2A1A12u); caldera_gfx_fill(s, x + 2, sy - 3, 2 * sc, lh + 2, CAL_EMBER); }
+          caldera_gfx_text(s, sx + 4 * sc, sy, items[i], (unsigned)sc, 0, i == 1 ? CAL_FUMAROLE : CAL_ASH);
+      }
+      int px = x + side + 14 * sc, py = y + tb + 8 * sc;
+      caldera_gfx_vline(s, px - 6 * sc, y + tb + 1, h - tb - 2, SEAM);
+      caldera_gfx_text(s, px, py, "Caldera", (unsigned)sc, 0, CAL_FUMAROLE); py += lh + 2;
+      caldera_gfx_text(s, px, py, "Strata - 4 layers", (unsigned)sc, 0, CAL_ASH); py += lh * 2;
+      static const char *rows[] = { "Design", "Engineering", "Research", "Origin" };
+      static const uint32_t tints[] = { CAL_EMBER, CAL_MAGMA, CAL_MINERAL, CAL_ASH };
+      for (int i = 0; i < 4 && py + 10 * sc < y + h; ++i, py += lh * 2 + 4 * sc) {
+          caldera_gfx_fill(s, px, py, 14 * sc, 10 * sc, tints[i]); caldera_gfx_fill(s, px, py + 10 * sc, 14 * sc, sc, 0x000000u);
+          caldera_gfx_text(s, px + 20 * sc, py, rows[i], (unsigned)sc, 0, CAL_FUMAROLE);
+          caldera_gfx_hline(s, px, py + lh + 4 * sc, w - (px - x) - 8 * sc, SEAM);
+      } }
+}
+static void draw_field(const caldera_surface *s, int x, int y, int w, int h, int sc, int lh, int tb, const caldera_desktop_content *c) {
+    (void)w;
+    /* Field: a journal page, or the lines the kernel passes in */
+    { int sx = x + 10 * sc, sy = y + tb + 10 * sc;
+      caldera_gfx_text(s, sx, sy, "Thermal Interfaces:", (unsigned)sc, 0, CAL_FUMAROLE); sy += lh;
+      caldera_gfx_text(s, sx, sy, "Designing for Depth", (unsigned)sc, 0, CAL_FUMAROLE); sy += lh * 2;
+      if (c && c->lines) { for (unsigned i = 0; i < c->line_count && sy + 7 * sc < y + h - 4 * sc; ++i, sy += lh) if (c->lines[i]) caldera_gfx_text(s, sx, sy, c->lines[i], (unsigned)sc, 0, CAL_ASH); } }
+}
+static void draw_climate(const caldera_surface *s, int x, int y, int w, int h, int sc, int lh, int tb) {
+    /* Climate: sliders */
+    { int sx = x + 10 * sc, sy = y + tb + 10 * sc, sw = w - 20 * sc;
+      static const char *names[] = { "Light", "Motion", "Sound" }; static const int vals[] = { 68, 42, 55 };
+      for (int i = 0; i < 3 && sy + 18 * sc < y + h; ++i, sy += lh + 16 * sc) {
+          caldera_gfx_text(s, sx, sy, names[i], (unsigned)sc, 0, CAL_FUMAROLE);
+          caldera_gfx_fill(s, sx, sy + lh + 3 * sc, sw, 2 * sc, SEAM); caldera_gfx_fill(s, sx, sy + lh + 3 * sc, sw * vals[i] / 100, 2 * sc, CAL_EMBER);
+          caldera_gfx_disc(s, sx + sw * vals[i] / 100, sy + lh + 4 * sc, 3 * sc, CAL_FUMAROLE);
+      } }
+
+}
+
 void caldera_desktop_draw(const caldera_surface *s, const caldera_desktop_content *c) {
     if (!s || !s->px || s->width < 480 || s->height < 320) return;
     int w = (int)s->width, h = (int)s->height;
@@ -80,45 +123,28 @@ void caldera_desktop_draw(const caldera_surface *s, const caldera_desktop_conten
     }
     if (c && c->status) { int tw = caldera_gfx_text_width(c->status, (unsigned)sc, 1); caldera_gfx_text(s, w - tw - 14 * sc, (bar - 7 * sc) / 2, c->status, (unsigned)sc, 1, CAL_ASH); }
 
-    /* windows */
+    /* windows: geometry, stacking order and focus come from the window manager core (wm.c). The preview places the three windows, then plays a short
+     * scripted pointer drag through the real pointer state machine (grab CLIMATE by its title bar, drag it over FIELD), so the picture shows real
+     * stacking, focus and clamping. It is a preview: nothing here reacts to a real pointer yet. */
     int top = bar + h * 6 / 100, wh = h * 44 / 100, gap = w * 15 / 1000 + 4;
     int vx = w * 3 / 100, vw = w * 40 / 100, fx = vx + vw + gap, fw = w * 31 / 100, cx2 = fx + fw + gap, cw = w - cx2 - w * 3 / 100;
-    window(s, vx, top, vw, wh, "VAULT", ICON_VAULT, sc, 1);
-    window(s, fx, top, fw, wh, "FIELD", ICON_FIELD, sc, 0);
-    window(s, cx2, top, cw, wh, "CLIMATE", ICON_CLIMATE, sc, 0);
     int tb = 10 * sc + 10;
-    /* Vault: the strata sidebar and the layer list */
-    { int sx = vx + 8 * sc, sy = top + tb + 8 * sc, side = vw * 28 / 100;
-      caldera_gfx_text(s, sx, sy, "STRATA", (unsigned)sc, 1, CAL_ASH); sy += lh + 2;
-      static const char *items[] = { "Root", "Projects", "Research", "Media", "Archives" };
-      for (int i = 0; i < 5 && sy + 8 * sc < top + wh; ++i, sy += lh + 2 * sc) {
-          if (i == 1) { caldera_gfx_fill(s, vx + 2, sy - 3, side + 10 * sc, lh + 2, 0x2A1A12u); caldera_gfx_fill(s, vx + 2, sy - 3, 2 * sc, lh + 2, CAL_EMBER); }
-          caldera_gfx_text(s, sx + 4 * sc, sy, items[i], (unsigned)sc, 0, i == 1 ? CAL_FUMAROLE : CAL_ASH);
-      }
-      int px = vx + side + 14 * sc, py = top + tb + 8 * sc;
-      caldera_gfx_vline(s, px - 6 * sc, top + tb + 1, wh - tb - 2, SEAM);
-      caldera_gfx_text(s, px, py, "Caldera", (unsigned)sc, 0, CAL_FUMAROLE); py += lh + 2;
-      caldera_gfx_text(s, px, py, "Strata - 4 layers", (unsigned)sc, 0, CAL_ASH); py += lh * 2;
-      static const char *rows[] = { "Design", "Engineering", "Research", "Origin" };
-      static const uint32_t tints[] = { CAL_EMBER, CAL_MAGMA, CAL_MINERAL, CAL_ASH };
-      for (int i = 0; i < 4 && py + 10 * sc < top + wh; ++i, py += lh * 2 + 4 * sc) {
-          caldera_gfx_fill(s, px, py, 14 * sc, 10 * sc, tints[i]); caldera_gfx_fill(s, px, py + 10 * sc, 14 * sc, sc, 0x000000u);
-          caldera_gfx_text(s, px + 20 * sc, py, rows[i], (unsigned)sc, 0, CAL_FUMAROLE);
-          caldera_gfx_hline(s, px, py + lh + 4 * sc, vw - (px - vx) - 8 * sc, SEAM);
-      } }
-    /* Field: a journal page, or the lines the kernel passes in */
-    { int sx = fx + 10 * sc, sy = top + tb + 10 * sc;
-      caldera_gfx_text(s, sx, sy, "Thermal Interfaces:", (unsigned)sc, 0, CAL_FUMAROLE); sy += lh;
-      caldera_gfx_text(s, sx, sy, "Designing for Depth", (unsigned)sc, 0, CAL_FUMAROLE); sy += lh * 2;
-      if (c && c->lines) { for (unsigned i = 0; i < c->line_count && sy + 7 * sc < top + wh - 4 * sc; ++i, sy += lh) if (c->lines[i]) caldera_gfx_text(s, sx, sy, c->lines[i], (unsigned)sc, 0, CAL_ASH); } }
-    /* Climate: sliders */
-    { int sx = cx2 + 10 * sc, sy = top + tb + 10 * sc, sw = cw - 20 * sc;
-      static const char *names[] = { "Light", "Motion", "Sound" }; static const int vals[] = { 68, 42, 55 };
-      for (int i = 0; i < 3 && sy + 18 * sc < top + wh; ++i, sy += lh + 16 * sc) {
-          caldera_gfx_text(s, sx, sy, names[i], (unsigned)sc, 0, CAL_FUMAROLE);
-          caldera_gfx_fill(s, sx, sy + lh + 3 * sc, sw, 2 * sc, SEAM); caldera_gfx_fill(s, sx, sy + lh + 3 * sc, sw * vals[i] / 100, 2 * sc, CAL_EMBER);
-          caldera_gfx_disc(s, sx + sw * vals[i] / 100, sy + lh + 4 * sc, 3 * sc, CAL_FUMAROLE);
-      } }
+    static wm_t wm;
+    wm_init(&wm, w, h, bar + 1, 44 * sc, tb);
+    wm_add(&wm, vx, top, vw, wh, "VAULT"); wm_add(&wm, fx, top, fw, wh, "FIELD"); int climate_id = wm_add(&wm, cx2, top, cw, wh, "CLIMATE");
+    wm_pointer(&wm, WM_EV_DOWN, cx2 + cw / 3, top + tb / 2);
+    wm_pointer(&wm, WM_EV_MOVE, cx2 + cw / 3 - 4 * gap * sc, top + tb / 2 + wh / 6);
+    wm_pointer(&wm, WM_EV_MOVE, cx2 + cw / 3 - 5 * gap * sc, top + tb / 2 + wh / 5);
+    wm_pointer(&wm, WM_EV_UP, cx2 + cw / 3 - 5 * gap * sc, top + tb / 2 + wh / 5);
+    for (int p = 0; p < wm.count; ++p) {                                                   /* bottom to top */
+        const wm_window *ww = &wm.win[wm.order[p]];
+        int is_v = ww->title[0] == 'V', is_f = ww->title[0] == 'F';
+        window(s, ww->x, ww->y, ww->w, ww->h, ww->title, is_v ? ICON_VAULT : is_f ? ICON_FIELD : ICON_CLIMATE, sc, ww->id == wm.focus);
+        if (is_v) draw_vault(s, ww->x, ww->y, ww->w, ww->h, sc, lh, tb);
+        else if (is_f) draw_field(s, ww->x, ww->y, ww->w, ww->h, sc, lh, tb, c);
+        else draw_climate(s, ww->x, ww->y, ww->w, ww->h, sc, lh, tb);
+    }
+    (void)climate_id;
 
     /* command dock */
     { int tile = 20 * sc, gp = 6 * sc, n = 7, label = caldera_gfx_text_width("COMMAND", (unsigned)sc, 2 * sc);

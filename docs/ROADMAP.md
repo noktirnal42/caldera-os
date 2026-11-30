@@ -32,6 +32,8 @@ Everything below runs only on QEMU's ARM64 `virt` machine today. Nothing has run
 |---|---|---|
 | virtio-net, ARP, IPv4, ICMP, UDP, DHCP, DNS (A), TCP | Done | verified against QEMU's DHCP/DNS and the host's TCP/UDP; no fragmentation, no congestion control |
 | HTTP/1.1 client (plain HTTP) | Done | kernel parser plus a user program `fetch` (GET, chunked, -o file);  Content-Length, chunked, read-until-close; no redirects, compression, keep-alive or TLS; verified against a real Python server |
+| Window manager core (stacking, focus, move/resize state machine) | Partial | `kernel/gfx/wm.c`, host-tested; the compositor, virtio-gpu/virtio-input and a toolkit are still missing |
+| A/B kernel slots with trial boots and rollback (loader + host tools) | Partial (QEMU only) | `docs/UPDATES.md`; staging from inside the guest needs ESP access (PCI) |
 | Update key rotation and revocation | Done (QEMU only) | `docs/UPDATES.md`; no root-of-roots or threshold signing |
 | Random numbers (`getrandom`, virtio-rng seed, never a weak fallback) | Done (QEMU only) | `docs/RANDOM.md`; no reseeding, no real-hardware RNG yet |
 | TLS 1.3, certificate validation, trust store, HTTPS fetch | Partial (QEMU + host) | TLS 1.3 client (ChaCha20-Poly1305, X25519, ECDSA/RSA), X.509 chain validation, `fetch https://` with redirects; verified against OpenSSL, a Python server, a corrupting proxy and live sites. Missing: AES-GCM suites, revocation, a clock/NTP (dates are unchecked without /ETC/TIME), a TLS server, session resumption |
