@@ -138,6 +138,12 @@ int main(void) {
       /* the client's picture is what is drawn in its body */
       { for (int i = 0; i < 200 * 120; ++i) winsrv_get(&srv, cid, 42)->px[i] = 0xFF0000u; caldera_surface sf = surf(); caldera_gfx_fill(&sf, 0, 0, W, H, 0x808080u); caldera_comp_render(&d, &sf);
         assert(region[GUARD + (by + 60) * W + bx + 100] == 0xFF0000u && region[GUARD + (by + 119) * W + bx + 199] == 0xFF0000u); check_guards(); }
+      /* the user drags the corner: the program is told the new size once the drag is over, and only if it changed */
+      { const wm_window *w3 = wm_get(&d.wm, d.cl[0].wm_id); int cx0 = w3->x + w3->w - 6, cy0 = w3->y + w3->h - 6; input_event r0 = { INPUT_EV_POINTER_DOWN, cx0, cy0, 0, 0, 0, 0 };
+        caldera_comp_handle(&d, &r0); r0.kind = INPUT_EV_POINTER_MOVE; r0.x += 40; r0.y += 30; caldera_comp_handle(&d, &r0); caldera_comp_sync_clients(&d); assert(winsrv_pop_event(&srv, cid, 42, &o) == 0);   /* mid-drag: nothing yet */
+        r0.kind = INPUT_EV_POINTER_UP; caldera_comp_handle(&d, &r0); assert(caldera_comp_sync_clients(&d) == 0);
+        w3 = wm_get(&d.wm, d.cl[0].wm_id); assert(winsrv_pop_event(&srv, cid, 42, &o) == 1 && o.kind == WIN_EV_RESIZE && o.x == w3->w - 2 && o.y == w3->h - d.wm.title_h - 2 && o.x == 240 && o.y == 150 + 0);
+        assert(winsrv_pop_event(&srv, cid, 42, &o) == 0); caldera_comp_sync_clients(&d); assert(winsrv_pop_event(&srv, cid, 42, &o) == 0); }
       /* a click on its title bar moves the window and sends the client nothing; FIELD gets no typing while the client is focused */
       { input_event t = { INPUT_EV_POINTER_DOWN, bx + 20, by - 8, 0, 0, 0, 0 }; caldera_comp_handle(&d, &t); assert(winsrv_pop_event(&srv, cid, 42, &o) == 0 && !d.capture); t.kind = INPUT_EV_POINTER_UP; caldera_comp_handle(&d, &t); }
       /* closing from the title bar closes it in the server too; a client closing its own window removes it from the screen */

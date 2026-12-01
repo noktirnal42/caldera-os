@@ -52,7 +52,8 @@ static UINT64 pclock; static int psleeps, pbreak_after = -1;
 static UINT64 p_now(void) { return pclock; }
 static int p_sleep(UINT64 ms) { pclock += ms; ++psleeps; if (pbreak_after >= 0 && psleeps >= pbreak_after) return 0; return 1; }
 static UINT64 win_args[4]; static int win_calls;
-static INT64 f_window(caldera_process *p, UINT64 op, UINT64 a1, UINT64 a2, UINT64 a3) { (void)p; ++win_calls; win_args[0] = op; win_args[1] = a1; win_args[2] = a2; win_args[3] = a3; return 7; }
+static int win_ret_after;
+static INT64 f_window(caldera_process *p, UINT64 op, UINT64 a1, UINT64 a2, UINT64 a3) { (void)p; ++win_calls; win_args[0] = op; win_args[1] = a1; win_args[2] = a2; win_args[3] = a3; if (op == CALDERA_WIN_EVENT && win_ret_after > 0) { --win_ret_after; return win_ret_after == 0 ? 7 : 0; } return 7; }
 static UINT64 ck_set_arg; static UINT32 ck_set_src; static int ck_calls, ck_reject, ck_leap = -1; static INT64 ck_adjust_arg, ck_adjust_ret; static UINT64 ck_zone_len; static UINT8 ck_zone_head[8], ck_zone_tail[8];
 static INT64 f_clock(UINT32 op, UINT64 arg, void *buf) {
     ++ck_calls;
@@ -302,7 +303,14 @@ static void test_syscalls(void) {
         caldera_sys_ops wo = OPS; wo.window = f_window; UINT64 g[6] = { CALDERA_WIN_PRESENT, 11, 22, 33 }; UINT32 saved = p->flags; int calls = win_calls;
         p->flags = saved & ~CALDERA_CAP_GUI; assert(caldera_syscall(p, CALDERA_SYS_WINDOW, g, &wo) == CALDERA_E_PERM && win_calls == calls);
         p->flags = saved | CALDERA_CAP_GUI; assert(caldera_syscall(p, CALDERA_SYS_WINDOW, g, &wo) == 7 && win_args[0] == CALDERA_WIN_PRESENT && win_args[1] == 11 && win_args[2] == 22 && win_args[3] == 33);
-        assert(caldera_syscall(p, CALDERA_SYS_WINDOW, g, (caldera_sys_ops *)&OPS) == CALDERA_E_NOSYS); p->flags = saved;
+        assert(caldera_syscall(p, CALDERA_SYS_WINDOW, g, (caldera_sys_ops *)&OPS) == CALDERA_E_NOSYS);
+        /* EVENT with a wait: polled until something arrives or the time is up; a kill (sleep refused) ends the wait */
+        { UINT64 e[6] = { CALDERA_WIN_EVENT, 5, 6, 250 }; wo.now_ms = p_now; wo.sleep_ms = p_sleep; win_ret_after = 3; pclock = 1000; psleeps = 0; pbreak_after = -1; assert(caldera_syscall(p, CALDERA_SYS_WINDOW, e, &wo) == 7 && psleeps == 2 && win_args[3] == 0);   /* the service is asked without a wait, three times */
+          win_ret_after = 1000000; pclock = 1000; psleeps = 0; assert(caldera_syscall(p, CALDERA_SYS_WINDOW, e, &wo) == 0 && pclock >= 1250 && pclock <= 1260);
+          e[3] = 10000000; pclock = 0; assert(caldera_syscall(p, CALDERA_SYS_WINDOW, e, &wo) == 0 && pclock >= 60000 && pclock <= 60010);                                                                    /* capped at a minute */
+          win_ret_after = 1000000; e[3] = 250; psleeps = 0; pbreak_after = 2; assert(caldera_syscall(p, CALDERA_SYS_WINDOW, e, &wo) == CALDERA_E_AGAIN); pbreak_after = -1;
+          e[3] = 0; win_ret_after = 1000000; int c0 = win_calls; assert(caldera_syscall(p, CALDERA_SYS_WINDOW, e, &wo) == 0 && win_calls == c0 + 1); }
+        p->flags = saved;
     }
     {   /* BOOTSLOT: only a process with the boot right may touch the kernel slots; arguments are validated before the kernel acts */
         caldera_sys_ops bo = OPS; bo.bootslot = f_bootslot;

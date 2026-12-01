@@ -20,6 +20,13 @@ win_client *winsrv_get(winsrv *s, uint32_t id, uint32_t owner) {
 }
 void winsrv_touch(winsrv *s) { ++s->generation; }
 static void drop(winsrv *s, win_client *c) { if (c->px && s->release) s->release(c->px, (uint64_t)c->w * (uint64_t)c->h * 4); zero(c, sizeof *c); ++s->generation; }
+int winsrv_resize(winsrv *s, uint32_t id, uint32_t owner, int w, int h) {
+    win_client *c = winsrv_get(s, id, owner); if (!c || w < WIN_MIN_W || h < WIN_MIN_H || w > WIN_MAX_W || h > WIN_MAX_H) return 0;
+    uint32_t *px = s->alloc ? (uint32_t *)s->alloc((uint64_t)w * (uint64_t)h * 4) : 0; if (!px) return 0;
+    for (uint64_t i = 0; i < (uint64_t)w * (uint64_t)h; ++i) px[i] = 0x0E1012u;
+    if (c->px && s->release) s->release(c->px, (uint64_t)c->w * (uint64_t)c->h * 4);
+    c->px = px; c->w = w; c->h = h; ++s->generation; return 1;
+}
 int winsrv_close(winsrv *s, uint32_t id, uint32_t owner) { win_client *c = winsrv_get(s, id, owner); if (!c) return 0; drop(s, c); return 1; }
 unsigned winsrv_close_owner(winsrv *s, uint32_t owner) { unsigned n = 0; for (int i = 0; i < WIN_MAX; ++i) if (s->w[i].used && s->w[i].owner == owner) { drop(s, &s->w[i]); ++n; } return n; }
 int winsrv_push_event(winsrv *s, uint32_t id, const win_event *e) {

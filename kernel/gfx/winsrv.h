@@ -13,7 +13,7 @@
 #define WIN_MIN_H 48
 #define WIN_QUEUE 32
 #define WIN_TITLE 24
-enum { WIN_EV_POINTER_MOVE = 1, WIN_EV_POINTER_DOWN = 2, WIN_EV_POINTER_UP = 3, WIN_EV_KEY = 4 };
+enum { WIN_EV_POINTER_MOVE = 1, WIN_EV_POINTER_DOWN = 2, WIN_EV_POINTER_UP = 3, WIN_EV_KEY = 4, WIN_EV_RESIZE = 5 };    /* RESIZE: x, y = the size the user gave the window body */
 typedef struct { uint32_t kind; int32_t x, y, button_or_key; uint32_t mods; } win_event;     /* x, y relative to the window body; key as in input_core.h */
 typedef struct {
     int used; uint32_t owner, id; int w, h; uint32_t *px; char title[WIN_TITLE];
@@ -28,6 +28,8 @@ void winsrv_init(winsrv *s, void *(*alloc)(uint64_t), void (*release)(void *, ui
 uint32_t winsrv_create(winsrv *s, uint32_t owner, int w, int h, const char *title);
 win_client *winsrv_get(winsrv *s, uint32_t id, uint32_t owner);                         /* 0 unless the window exists and belongs to `owner` (owner 0xFFFFFFFF: the compositor, any) */
 void winsrv_touch(winsrv *s);
+/* Give a window a new picture size (the old picture is dropped, the new one starts dark). 1 on success, 0 if the size is out of range, memory ran out, or it is not the owner's window. */
+int winsrv_resize(winsrv *s, uint32_t id, uint32_t owner, int w, int h);
 int winsrv_close(winsrv *s, uint32_t id, uint32_t owner);                                /* 1 if it existed */
 unsigned winsrv_close_owner(winsrv *s, uint32_t owner);                                  /* every window of a process that has gone; returns how many */
 int winsrv_push_event(winsrv *s, uint32_t id, const win_event *e);                       /* 1 queued; 0 if the queue was full (counted) or no such window */

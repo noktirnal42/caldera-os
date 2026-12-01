@@ -40,7 +40,12 @@ int caldera_comp_sync_clients(caldera_comp *c) {
         win_client *w = &c->srv->w[i]; if (!w->used) continue;
         int known = 0; for (int k = 0; k < c->ncl; ++k) known |= c->cl[k].cid == w->id; if (known || c->ncl >= WIN_MAX) continue;
         int n = c->ncl, id = wm_add(&c->wm, 90 + 28 * n, 90 + 24 * n, w->w + 2, w->h + c->wm.title_h + 2, w->title);
-        if (id) { c->cl[c->ncl].wm_id = id; c->cl[c->ncl].cid = w->id; ++c->ncl; changed = 1; }
+        if (id) { const wm_window *nw = wm_get(&c->wm, id); c->cl[c->ncl].wm_id = id; c->cl[c->ncl].cid = w->id; c->cl[c->ncl].nw = nw->w - 2; c->cl[c->ncl].nh = nw->h - c->wm.title_h - 2; ++c->ncl; changed = 1; }
+    }
+    for (int i = 0; i < c->ncl; ++i) {                                                              /* the user resized a window: tell its program (once the drag has ended) */
+        const wm_window *w = wm_get(&c->wm, c->cl[i].wm_id); if (!w || c->wm.drag != WM_DRAG_NONE) continue;
+        int bw = w->w - 2, bh = w->h - c->wm.title_h - 2;
+        if (bw != c->cl[i].nw || bh != c->cl[i].nh) { win_event e = { WIN_EV_RESIZE, bw, bh, 0, 0 }; winsrv_push_event(c->srv, c->cl[i].cid, &e); c->cl[i].nw = bw; c->cl[i].nh = bh; }
     }
     return changed;
 }

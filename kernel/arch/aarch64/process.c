@@ -592,6 +592,14 @@ static INT64 syscall_inner(caldera_process *p, UINT64 nr, const UINT64 a[6], con
     case CALDERA_SYS_WINDOW:
         if (!(p->flags & CALDERA_CAP_GUI)) return CALDERA_E_PERM;
         if (!ops->window) return CALDERA_E_NOSYS;
+        if (a[0] == CALDERA_WIN_EVENT && a[3] && ops->sleep_ms && ops->now_ms) {                   /* wait for an event: poll in 5 ms steps, abandoned if the process is killed */
+            UINT64 limit = a[3] > 60000 ? 60000 : a[3], start = ops->now_ms();
+            for (;;) {
+                INT64 r = ops->window(p, a[0], a[1], a[2], 0); if (r != 0) return r;
+                if (ops->now_ms() - start >= limit) return 0;
+                p->safe_wait = 1; int ok = ops->sleep_ms(5); p->safe_wait = 0; if (!ok) return CALDERA_E_AGAIN;
+            }
+        }
         return ops->window(p, a[0], a[1], a[2], a[3]);
     case CALDERA_SYS_BOOTSLOT: {
         if (!(p->flags & CALDERA_CAP_BOOT)) return CALDERA_E_PERM;

@@ -16,6 +16,9 @@ int main(void) {
     assert(winsrv_push_event(&s, a, &e) == 0 && winsrv_get(&s, a, 5)->dropped == 1 && !winsrv_push_event(&s, 77, &e));
     for (int i = 0; i < WIN_QUEUE; ++i) { assert(winsrv_pop_event(&s, a, 5, &o) == 1 && o.button_or_key == i); }
     assert(winsrv_pop_event(&s, a, 5, &o) == 0);
+    { uint32_t r1 = winsrv_create(&s, 9, 100, 80, "R"); assert(r1 && live == 3); unsigned gg = s.generation; assert(winsrv_resize(&s, r1, 9, 200, 150) && winsrv_get(&s, r1, 9)->w == 200 && winsrv_get(&s, r1, 9)->h == 150 && s.generation != gg && live == 3 && winsrv_get(&s, r1, 9)->px[200 * 150 - 1] == 0x0E1012u);
+      assert(!winsrv_resize(&s, r1, 9, 10, 10) && !winsrv_resize(&s, r1, 9, 641, 100) && !winsrv_resize(&s, r1, 8, 100, 100) && !winsrv_resize(&s, 99, 9, 100, 100) && winsrv_get(&s, r1, 9)->w == 200);
+      allocs = -1; assert(!winsrv_resize(&s, r1, 9, 100, 100) && winsrv_get(&s, r1, 9)->w == 200 && live == 3); allocs = 0; assert(winsrv_close(&s, r1, 9) && live == 2); }
     unsigned g = s.generation; assert(winsrv_close(&s, a, 6) == 0 && winsrv_close(&s, a, 5) == 1 && s.generation != g && live == 1 && winsrv_pop_event(&s, a, 5, &o) == -1);   /* closed: the client learns */
     uint32_t c = winsrv_create(&s, 7, 100, 100, "C"); assert(c && live == 2); assert(winsrv_close_owner(&s, 5) == 1 && live == 1 && winsrv_close_owner(&s, 5) == 0);
     allocs = -1; assert(winsrv_create(&s, 8, 100, 100, "D") == 0); allocs = 0;               /* out of memory */

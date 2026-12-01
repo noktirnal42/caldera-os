@@ -22,7 +22,7 @@ typedef struct {
     char last_line[COMP_TEXT_MAX]; unsigned lines;    /* the last committed line and how many there have been */
     unsigned events, clicks, drags, resizes;
     winsrv *srv;                                      /* user programs' windows (optional) */
-    struct { int wm_id; uint32_t cid; } cl[WIN_MAX]; int ncl;
+    struct { int wm_id; uint32_t cid; int nw, nh; } cl[WIN_MAX]; int ncl;                  /* nw, nh: the body size the client was last told */
     uint32_t capture;                                 /* the client window that got the button press: it gets the rest of the drag */
 } caldera_comp;
 void caldera_comp_init(caldera_comp *c, int w, int h);

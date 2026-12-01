@@ -283,6 +283,7 @@ static INT64 ops_window(caldera_process *p, UINT64 op, UINT64 a1, UINT64 a2, UIN
         caldera_win_event out = { e.kind, e.x, e.y, e.button_or_key, e.mods };
         return caldera_process_copy_out(p, a2, &out, sizeof out) ? 1 : CALDERA_E_FAULT;
     }
+    if (op == CALDERA_WIN_RESIZE) { if (a2 > WIN_MAX_W || a3 > WIN_MAX_H) return CALDERA_E_INVAL; return winsrv_resize(srv, (UINT32)a1, p->pid, (int)a2, (int)a3) ? 0 : CALDERA_E_INVAL; }
     if (op == CALDERA_WIN_CLOSE) return winsrv_close(srv, (UINT32)a1, p->pid) ? 0 : CALDERA_E_BADHANDLE;
     return CALDERA_E_INVAL;
 }
