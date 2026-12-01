@@ -1,0 +1,22 @@
+{"srcs": ["tests/ntpauth_test.c","kernel/ntp_auth.c","kernel/sntp.c","kernel/crypto/sha256.c","kernel/crypto/sha512.c"], "flags": ["-I","kernel"], "exe": "build/tests/ntpauth_test", "args": ["build/tests/ntpauth-vectors.txt"],
+ "muts": [
+  ["kernel/ntp_auth.c","caldera_sha256_update(&c, k->key, k->key_len); caldera_sha256_update(&c, pkt, SNTP_PACKET);","caldera_sha256_update(&c, pkt, SNTP_PACKET); caldera_sha256_update(&c, k->key, k->key_len);"],
+  ["kernel/ntp_auth.c","int same = caldera_digest_equal(d, p + SNTP_PACKET + 4, dl);","int same = caldera_digest_equal(d, p + SNTP_PACKET + 4, dl - 1);"],
+  ["kernel/ntp_auth.c","if (id != k->id || !same) return SNTP_E_AUTH;","if (!same) return SNTP_E_AUTH;"],
+  ["kernel/ntp_auth.c","if (n == SNTP_PACKET + 4 && !(p[SNTP_PACKET] | p[SNTP_PACKET + 1] | p[SNTP_PACKET + 2] | p[SNTP_PACKET + 3])) return SNTP_E_NAK;","if (0) return SNTP_E_NAK;"],
+  ["kernel/ntp_auth.c","if (n != SNTP_PACKET + 4 + dl) return SNTP_E_AUTH;","if (n < SNTP_PACKET + 4 + dl) return SNTP_E_AUTH;"],
+  ["kernel/ntp_auth.c","if (rc == SNTP_OK) r->authenticated = 1;","if (rc == SNTP_OK) r->authenticated = 0;"],
+  ["kernel/ntp_auth.c","if (n < NTPKEY_MIN) weak = 1;","if (n < 4) weak = 1;"],
+  ["kernel/ntp_auth.c","if (found) return NTPKEY_E_BAD;","if (found) continue;"],
+  ["kernel/ntp_auth.c","if (nt < 3) return NTPKEY_E_BAD;","if (nt < 3) continue;"],
+  ["kernel/ntp_auth.c","if (i < ll && line[i] != '#') return NTPKEY_E_BAD;","if (0) return NTPKEY_E_BAD;"],
+  ["kernel/ntp_auth.c","if (id > 0xFFFFFFFFull) return NTPKEY_E_BAD;","if (id > 0xFFFFFFFFFull) return NTPKEY_E_BAD;"],
+  ["kernel/ntp_auth.c","if (caldera_ntp_mac_len(k->alg) ==","if (caldera_ntp_mac_len(k->alg) =="],
+  ["kernel/ntp_auth.c","if (k->alg == NTPKEY_SHA384) caldera_sha384_init(&c); else caldera_sha512_init(&c);","caldera_sha512_init(&c);"],
+  ["kernel/ntp_auth.c","else if (ieq(tok[1], tl[1], \"MD5\") || ieq(tok[1], tl[1], \"M\") ||","else if (0 ||"],
+  ["kernel/ntp_auth.c","if (!alg) { if (ieq(tok[1], tl[1], \"MD5\")","if (!alg) { if (0 && ieq(tok[1], tl[1], \"MD5\")"],
+  ["kernel/ntp_auth.c","if (hl % 2 || hl / 2 > NTPKEY_MAX) return NTPKEY_E_BAD;","if (hl / 2 > NTPKEY_MAX) return NTPKEY_E_BAD;"],
+  ["kernel/ntp_auth.c","if (ll && line[ll - 1] == '\\r') --ll;","if (0) --ll;"],
+  ["kernel/ntp_auth.c","if (!dl || k->key_len < NTPKEY_MIN || k->key_len > NTPKEY_MAX || cap < SNTP_PACKET + 4 + dl) return 0;","if (!dl || k->key_len < NTPKEY_MIN || k->key_len > NTPKEY_MAX) return 0;"],
+  ["kernel/sntp.c","r->leap = (uint8_t)li;","r->leap = 0;"]
+ ]}
