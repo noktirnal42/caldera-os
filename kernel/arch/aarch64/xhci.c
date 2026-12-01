@@ -1,0 +1,187 @@
+#include "xhci.h"
+#include "pci.h"
+#include "timer.h"
+#include "../../usb_hid.h"
+
+typedef struct { UINT32 p0, p1, status, control; } trb_t;
+typedef struct { trb_t *base; UINT32 size, enq, cycle; UINT64 phys; } ring_t;
+typedef struct { int ok; UINT8 slot, port, speed; ring_t ep0; UINT8 *out_ctx; UINT64 out_phys; ring_t intr; UINT8 *buf; UINT64 buf_phys; UINT32 mps, dci, kind, abs; hid_state hs; } udev_t;
+
+static volatile UINT8 *capr, *opr, *rtr, *dbr; static UINT32 csz, max_slots, max_ports;
+static caldera_pmm *pm; static void (*logf)(const char *);
+static UINT8 *arena; static UINT64 arena_phys, arena_used, arena_size;
+static UINT64 *dcbaa; static ring_t cmd; static trb_t *evr; static UINT64 evr_phys; static UINT32 ev_deq, ev_cycle;
+static udev_t dev[CALDERA_USB_MAX_HID]; static unsigned ndev;
+/* Finished reports from ALL devices in the order they completed: a mouse button release must not be overtaken by a later tablet move. */
+static struct { UINT8 dev, slot, code; } fifo[128]; static UINT32 fifo_head, fifo_count;
+static int cmd_done, cmd_code, cmd_slot, xfer_done, xfer_code;
+
+static UINT32 rd32(volatile UINT8 *b, UINT32 o) { return *(volatile UINT32 *)(b + o); }
+static void wr32(volatile UINT8 *b, UINT32 o, UINT32 v) { *(volatile UINT32 *)(b + o) = v; }
+static void wr64(volatile UINT8 *b, UINT32 o, UINT64 v) { wr32(b, o, (UINT32)v); wr32(b, o + 4, (UINT32)(v >> 32)); }
+static void say(const char *a, const char *b) { if (!logf) return; char buf[160]; unsigned i = 0; for (; a && *a && i < 100; ++a) buf[i++] = *a; for (; b && *b && i < 150; ++b) buf[i++] = *b; buf[i] = 0; logf(buf); }
+static UINT64 now_us(void) { return caldera_counter_read() / (caldera_counter_frequency() / 1000000u); }
+static void delay_us(UINT64 us) { UINT64 t = now_us(); while (now_us() - t < us) {} }
+static void *carve(UINT64 bytes, UINT64 align, UINT64 *phys) {
+    arena_used = (arena_used + align - 1) & ~(align - 1);
+    if (arena_used + bytes > arena_size) return 0;
+    void *p = arena + arena_used; if (phys) *phys = arena_phys + arena_used; arena_used += bytes; return p;
+}
+static int ring_new(ring_t *r, UINT32 n) { r->base = carve((UINT64)n * 16, 64, &r->phys); r->size = n; r->enq = 0; r->cycle = 1; return r->base != 0; }
+static void ring_push(ring_t *r, UINT32 p0, UINT32 p1, UINT32 status, UINT32 control) {
+    trb_t *t = &r->base[r->enq]; t->p0 = p0; t->p1 = p1; t->status = status; __asm__ volatile("dmb sy" ::: "memory"); t->control = (control & ~1u) | r->cycle;
+    if (++r->enq == r->size - 1) {                                                           /* the last slot holds a link back to the start */
+        trb_t *l = &r->base[r->enq]; l->p0 = (UINT32)r->phys; l->p1 = (UINT32)(r->phys >> 32); l->status = 0; __asm__ volatile("dmb sy" ::: "memory"); l->control = (6u << 10) | 2u | r->cycle;
+        r->cycle ^= 1; r->enq = 0;
+    }
+}
+static void ring_db(UINT32 slot, UINT32 target) { __asm__ volatile("dmb sy" ::: "memory"); wr32(dbr, slot * 4, target); }
+
+static void dispatch(const trb_t *e) {
+    UINT32 type = (e->control >> 10) & 63;
+    if (type == 33) { cmd_code = (int)(e->status >> 24); cmd_slot = (int)((e->control >> 24) & 255); cmd_done = 1; }
+    else if (type == 32) {
+        UINT32 slot = (e->control >> 24) & 255, dci = (e->control >> 16) & 31; int code = (int)(e->status >> 24);
+        if (dci == 1) { xfer_code = code; xfer_done = 1; }
+        else for (unsigned i = 0; i < ndev; ++i) if (dev[i].ok && dev[i].slot == slot && dev[i].dci == dci) { udev_t *d = &dev[i]; UINT64 trb = ((UINT64)e->p1 << 32) | e->p0; UINT32 idx = (UINT32)((trb - d->intr.phys) / 16);
+            if (idx < 15 && fifo_count < 128) { UINT32 at = (fifo_head + fifo_count++) % 128; fifo[at].dev = (UINT8)i; fifo[at].slot = (UINT8)idx; fifo[at].code = (UINT8)code; } }
+    }
+}
+static int drain_events(void) {
+    int n = 0;
+    for (;;) {
+        trb_t *e = &evr[ev_deq]; if ((e->control & 1) != ev_cycle) break;
+        dispatch(e); ++n;
+        if (++ev_deq == 64) { ev_deq = 0; ev_cycle ^= 1; }
+    }
+    if (n) wr64(rtr, 0x20 + 0x18, (evr_phys + (UINT64)ev_deq * 16) | 8);                    /* ERDP, clearing the busy flag */
+    return n;
+}
+static int wait_flag(volatile int *f, UINT64 ms) { UINT64 t = now_us(); while (!*f && now_us() - t < ms * 1000) { if (!drain_events()) delay_us(50); } return *f; }
+
+static int command(UINT32 p0, UINT32 p1, UINT32 control, int *slot) {
+    cmd_done = 0; ring_push(&cmd, p0, p1, 0, control); ring_db(0, 0);
+    if (!wait_flag(&cmd_done, 1000)) return -1;
+    if (slot) *slot = cmd_slot;
+    return cmd_code;
+}
+static int control_xfer(udev_t *d, UINT8 rt, UINT8 req, UINT16 val, UINT16 idx, void *buf, UINT64 buf_phys, UINT16 len, int in) {
+    UINT32 trt = len ? (in ? 3u : 2u) : 0u;
+    ring_push(&d->ep0, (UINT32)(rt | req << 8 | val << 16), (UINT32)(idx | len << 16), 8, (2u << 10) | (1u << 6) | (trt << 16));
+    if (len) ring_push(&d->ep0, (UINT32)buf_phys, (UINT32)(buf_phys >> 32), len, (3u << 10) | ((in ? 1u : 0u) << 16));
+    ring_push(&d->ep0, 0, 0, 0, (4u << 10) | (1u << 5) | ((len && in) ? 0u : 1u) << 16);
+    xfer_done = 0; ring_db(d->slot, 1);
+    if (!wait_flag(&xfer_done, 1000)) return -1;
+    (void)buf; return xfer_code == 1 || xfer_code == 13 ? 0 : -2;
+}
+
+static int setup_device(UINT32 port, UINT32 speed) {
+    if (ndev >= CALDERA_USB_MAX_HID) return 0;
+    udev_t *d = &dev[ndev]; UINT64 ph; int slot = 0;
+    if (command(0, 0, 9u << 10, &slot) != 1 || slot <= 0 || (UINT32)slot > max_slots) { say("USB: no device slot available", ""); return 0; }
+    d->slot = (UINT8)slot; d->port = (UINT8)port; d->speed = (UINT8)speed;
+    d->out_ctx = carve(32 * (UINT64)csz, 64, &d->out_phys); UINT8 *in_ctx = carve(33 * (UINT64)csz, 64, &ph); UINT64 in_phys = ph;
+    if (!d->out_ctx || !in_ctx || !ring_new(&d->ep0, 16)) return 0;
+    dcbaa[slot] = d->out_phys;
+    UINT32 *ic = (UINT32 *)in_ctx; ic[1] = 3;                                                      /* add flags: slot and endpoint 0 */
+    UINT32 *sc = (UINT32 *)(in_ctx + csz); sc[0] = (speed << 20) | (1u << 27); sc[1] = port << 16;
+    UINT32 mps = speed == 2 ? 8 : speed == 4 ? 512 : 64;
+    UINT32 *ec = (UINT32 *)(in_ctx + 2 * csz); ec[1] = (3u << 1) | (4u << 3) | (mps << 16); ec[2] = (UINT32)d->ep0.phys | 1; ec[3] = (UINT32)(d->ep0.phys >> 32); ec[4] = 8;
+    int rc = command((UINT32)in_phys, (UINT32)(in_phys >> 32), (11u << 10) | ((UINT32)slot << 24), 0);
+    if (rc != 1) { say("USB: address device failed", ""); return 0; }
+    UINT8 *buf = carve(512, 64, &ph); UINT64 bp = ph; if (!buf) return 0;
+    if (control_xfer(d, 0x80, 6, 0x0100, 0, buf, bp, 18, 1)) { say("USB: could not read the device descriptor", ""); return 0; }
+    if (control_xfer(d, 0x80, 6, 0x0200, 0, buf, bp, 9, 1)) return 0;
+    UINT32 total = buf[2] | (buf[3] << 8); if (total > 500) total = 500;
+    if (control_xfer(d, 0x80, 6, 0x0200, 0, buf, bp, (UINT16)total, 1)) return 0;
+    UINT8 cfgval = buf[5]; int iface = -1, sub = 0, proto = 0, ep = 0, epmps = 8, epint = 10; UINT32 rlen = 0;
+    for (UINT32 o = 9; o + 2 <= total && buf[o];) {
+        UINT8 len = buf[o], type = buf[o + 1];
+        if (type == 4) { if (iface >= 0 && ep) break; iface = buf[o + 2]; if (buf[o + 5] == 3) { sub = buf[o + 6]; proto = buf[o + 7]; } else iface = -1; }
+        else if (type == 0x21 && iface >= 0 && len >= 9) rlen = buf[o + 7] | (buf[o + 8] << 8);
+        else if (type == 5 && iface >= 0 && !ep && (buf[o + 2] & 0x80) && (buf[o + 3] & 3) == 3) { ep = buf[o + 2] & 15; epmps = buf[o + 4] | (buf[o + 5] << 8); epint = buf[o + 6]; }
+        o += len;
+    }
+    if (iface < 0 || !ep) return 0;                                                                /* not a HID device with an interrupt IN endpoint */
+    d->abs = 0;
+    if (rlen && rlen <= 500 && !control_xfer(d, 0x81, 6, 0x2200, (UINT16)iface, buf, bp, (UINT16)rlen, 1)) for (UINT32 i = 0; i + 2 < rlen; ++i) if (buf[i] == 0x26 && buf[i + 1] == 0xFF && buf[i + 2] == 0x7F) d->abs = 1;
+    d->kind = (sub == 1 && proto == 1) ? 1 : (sub == 1 && proto == 2) ? 2 : d->abs ? 3 : proto == 2 ? 2 : 0;
+    if (!d->kind) { say("USB: a HID device this driver cannot interpret was ignored", ""); return 0; }
+    if (control_xfer(d, 0x00, 9, cfgval, 0, 0, 0, 0, 0)) return 0;                                  /* SET_CONFIGURATION */
+    if (sub == 1) { control_xfer(d, 0x21, 0x0B, 0, (UINT16)iface, 0, 0, 0, 0); }                      /* SET_PROTOCOL: boot */
+    control_xfer(d, 0x21, 0x0A, 0, (UINT16)iface, 0, 0, 0, 0);                                      /* SET_IDLE: only report changes */
+    d->dci = (UINT32)ep * 2 + 1; d->mps = (UINT32)epmps;
+    if (!ring_new(&d->intr, 16)) return 0; d->buf = carve(15 * 16, 64, &d->buf_phys); if (!d->buf) return 0;
+    for (UINT32 i = 0; i < 32 * csz / 4; ++i) ((UINT32 *)in_ctx)[i] = 0; ((UINT32 *)in_ctx)[33 * csz / 4 - 1] = 0;
+    ic = (UINT32 *)in_ctx; ic[1] = 1u | (1u << d->dci);
+    sc = (UINT32 *)(in_ctx + csz); sc[0] = (speed << 20) | (d->dci << 27); sc[1] = port << 16;
+    UINT32 interval; if (speed == 3 || speed == 4) interval = epint > 0 ? (UINT32)epint - 1 : 0; else { UINT32 v = (UINT32)epint * 8, e = 0; while ((2u << e) <= v) ++e; interval = e; }
+    ec = (UINT32 *)(in_ctx + (1 + d->dci) * csz); ec[0] = interval << 16; ec[1] = (3u << 1) | (7u << 3) | ((UINT32)epmps << 16); ec[2] = (UINT32)d->intr.phys | 1; ec[3] = (UINT32)(d->intr.phys >> 32); ec[4] = 8 | (8u << 16);
+    if (command((UINT32)in_phys, (UINT32)(in_phys >> 32), (12u << 10) | ((UINT32)slot << 24), 0) != 1) { say("USB: configure endpoint failed", ""); return 0; }
+    for (UINT32 i = 0; i < 15 * 16; ++i) d->buf[i] = 0;
+    d->hs.mod = 0; d->hs.buttons = 0; for (int i = 0; i < 6; ++i) d->hs.keys[i] = 0;
+    for (UINT32 s = 0; s < 15; ++s) { UINT64 b = d->buf_phys + 16ull * d->intr.enq; ring_push(&d->intr, (UINT32)b, (UINT32)(b >> 32), (UINT32)(epmps < 8 ? 8 : epmps), (1u << 10) | (1u << 5)); }       /* 15 report buffers in flight: slot n always uses buffer n */
+    ring_db(d->slot, d->dci);
+    d->ok = 1; ++ndev;
+    say("USB: HID device ready: ", d->kind == 1 ? "keyboard" : d->kind == 2 ? "mouse" : "tablet");
+    return 1;
+}
+
+int caldera_usb_init(caldera_pmm *pmm, void (*log)(const char *)) {
+    pm = pmm; logf = log; ndev = 0;
+    caldera_pci_dev p; int found = 0;
+    for (unsigned i = 0; i < caldera_pci_count() && !found; ++i) if (caldera_pci_get(i, &p) && (caldera_pci_cfg_read(&p, 8) >> 8) == 0x0C0330) found = 1;
+    if (!found) return 0;
+    UINT64 size = 0, bar = caldera_pci_bar(&p, 0, &size); if (!bar) return 0;
+    caldera_pci_enable(&p);
+    capr = (volatile UINT8 *)(UINTN)bar; opr = capr + (rd32(capr, 0) & 0xFF); rtr = capr + (rd32(capr, 0x18) & ~0x1Fu); dbr = capr + (rd32(capr, 0x14) & ~3u);
+    UINT32 hcs1 = rd32(capr, 4), hcs2 = rd32(capr, 8), hcc = rd32(capr, 0x10);
+    max_slots = hcs1 & 255; max_ports = hcs1 >> 24; csz = (hcc & 4) ? 64 : 32;
+    if (max_slots > 8) max_slots = 8;
+    arena_size = 32 * 4096; arena_phys = caldera_pmm_alloc_contiguous(pmm, 32); if (!arena_phys) return 0; arena = (UINT8 *)(UINTN)arena_phys; arena_used = 0;
+    for (UINT64 i = 0; i < arena_size; ++i) arena[i] = 0;
+    wr32(opr, 0, rd32(opr, 0) & ~1u); for (int i = 0; i < 100 && !(rd32(opr, 4) & 1); ++i) delay_us(1000);        /* stop, then reset */
+    wr32(opr, 0, 2); for (int i = 0; i < 1000 && ((rd32(opr, 0) & 2) || (rd32(opr, 4) & (1u << 11))); ++i) delay_us(1000);
+    if ((rd32(opr, 4) & (1u << 11)) || (rd32(opr, 0) & 2)) { say("USB: the controller did not reset", ""); return 0; }
+    wr32(opr, 0x38, max_slots);
+    UINT64 ph; dcbaa = carve(256 * 8, 64, &ph); UINT64 dcbaa_phys = ph; ring_new(&cmd, 64); evr = carve(64 * 16, 64, &evr_phys);
+    UINT64 *erst = carve(16, 64, &ph); UINT64 erst_phys = ph;
+    UINT32 scratch = ((hcs2 >> 27) & 31) | (((hcs2 >> 21) & 31) << 5);
+    if (scratch) { UINT64 *arr = carve(scratch * 8, 64, &ph); dcbaa[0] = ph; for (UINT32 i = 0; i < scratch; ++i) { UINT64 pg; if (!carve(4096, 4096, &pg)) return 0; arr[i] = pg; } }
+    if (!dcbaa || !evr || !erst || !cmd.base) return 0;
+    wr64(opr, 0x30, dcbaa_phys); wr64(opr, 0x18, cmd.phys | 1);
+    erst[0] = evr_phys; erst[1] = 64; ev_deq = 0; ev_cycle = 1;
+    wr32(rtr, 0x20 + 8, 1); wr64(rtr, 0x20 + 0x18, evr_phys); wr64(rtr, 0x20 + 0x10, erst_phys);
+    wr32(opr, 0, 1); for (int i = 0; i < 100 && (rd32(opr, 4) & 1); ++i) delay_us(1000);                  /* run */
+    if (rd32(opr, 4) & 1) { say("USB: the controller would not start", ""); return 0; }
+    for (UINT32 port = 1; port <= max_ports; ++port) {
+        UINT32 off = 0x400 + 0x10 * (port - 1), sc = rd32(opr, off);
+        if (!(sc & 1)) continue;                                                                          /* nothing connected */
+        wr32(opr, off, (sc & 0x0E01C3E0u & ~0x00FE0000u) | (1u << 4));                                     /* reset the port (keep the power bit, do not touch change bits) */
+        for (int i = 0; i < 500 && !(rd32(opr, off) & (1u << 21)); ++i) delay_us(1000);
+        sc = rd32(opr, off); wr32(opr, off, (sc & 0x0E01C3E0u & ~0x00FE0000u) | (1u << 21));                /* acknowledge the reset-complete bit */
+        sc = rd32(opr, off); if (!(sc & 2)) continue;                                                      /* not enabled */
+        setup_device(port, (sc >> 10) & 15);
+    }
+    return (int)ndev;
+}
+
+void caldera_usb_poll(caldera_usb_emit emit, void *ctx, unsigned base) {
+    if (!ndev) return;
+    drain_events();
+    UINT8 touched[CALDERA_USB_MAX_HID] = {0};
+    while (fifo_count) {
+        unsigned i = fifo[fifo_head].dev; UINT32 slot = fifo[fifo_head].slot, code = fifo[fifo_head].code; fifo_head = (fifo_head + 1) % 128; --fifo_count;
+        udev_t *d = &dev[i]; touched[i] = 1;
+        if (code == 1 || code == 13) {
+            const UINT8 *r = d->buf + 16 * slot; hid_event ev[HID_MAX_EVENTS];
+            int n = d->kind == 1 ? hid_keyboard_report(&d->hs, r, 8, ev) : d->kind == 2 ? hid_mouse_report(&d->hs, r, 4, ev) : hid_tablet_report(&d->hs, r, 8, ev);
+            for (int k = 0; k < n; ++k) emit(ctx, base + i, ev[k].type, ev[k].code, ev[k].value);
+        }
+        UINT64 b = d->buf_phys + 16ull * d->intr.enq;                                               /* the freed slot is the next one in line */
+        ring_push(&d->intr, (UINT32)b, (UINT32)(b >> 32), (UINT32)(d->mps < 8 ? 8 : d->mps), (1u << 10) | (1u << 5));
+    }
+    for (unsigned i = 0; i < ndev; ++i) if (touched[i]) ring_db(dev[i].slot, dev[i].dci);
+}
+const char *caldera_usb_name(unsigned i) { return i < ndev ? (dev[i].kind == 1 ? "keyboard" : dev[i].kind == 2 ? "mouse" : "tablet") : ""; }
+int caldera_usb_is_absolute(unsigned i) { return i < ndev && dev[i].kind == 3; }

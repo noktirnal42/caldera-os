@@ -31,6 +31,8 @@ NET_ARGS=(-global virtio-mmio.force-legacy=false -netdev "$NETDEV" -device virti
 # Input devices for the live desktop: a keyboard and an absolute pointer (tablet) by default; CALDERA_MOUSE=1 adds a relative mouse, CALDERA_NO_INPUT=1 omits all of them.
 [[ -z "${CALDERA_NO_INPUT:-}" ]] && NET_ARGS+=(-device virtio-keyboard-device -device virtio-tablet-device)
 [[ -n "${CALDERA_MOUSE:-}" ]] && NET_ARGS+=(-device virtio-mouse-device)
+# CALDERA_USB=1 adds an xHCI controller with a USB keyboard and tablet (and CALDERA_USB=mouse also a USB mouse): the same events arrive through the USB HID driver.
+if [[ -n "${CALDERA_USB:-}" ]]; then NET_ARGS+=(-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0); [[ "$CALDERA_USB" == mouse ]] && NET_ARGS+=(-device usb-mouse,bus=xhci.0); fi
 # CALDERA_QMP=/path/to/socket exposes the QMP control socket (tools/qemu_input.py injects keyboard and pointer events through it)
 QMP_ARGS=()
 [[ -n "${CALDERA_QMP:-}" ]] && QMP_ARGS=(-qmp "unix:$CALDERA_QMP,server,nowait")

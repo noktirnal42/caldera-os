@@ -17,5 +17,8 @@ python3 tools/qemu_input.py SOCKET shot out.ppm   # against a QEMU started with 
 ```
 `tools/qemu_input.py` is a small QMP client: `Qemu(path).move/ button/ drag/ key/ type/ screendump`. Absolute coordinates are rounded up so the guest's floor lands on the requested pixel.
 
+## USB HID (QEMU)
+`CALDERA_USB=1` adds an xHCI controller with a USB keyboard and tablet (`CALDERA_USB=mouse` also a mouse); `tools/test-usb.sh` runs the whole injected-input test over USB (with `CALDERA_NO_INPUT=1`, so no virtio-input is present). `xhci.c` resets the controller, resets and addresses each root-port device, reads its descriptors, sets the boot protocol and keeps 15 report buffers in flight per interrupt endpoint; `usb_hid.c` turns reports into input events. Reports from all devices go through one queue so a mouse button release is never overtaken by a later tablet move. Limits: root ports only (no hubs), no hot-plug, polled, at most 4 HID devices, absolute pointers recognised by a logical maximum of 0x7FFF in the report descriptor and assumed to use QEMU's report layout, no SuperSpeed-specific handling, no cache maintenance for non-coherent DMA.
+
 ## Known limits
 No multi-touch, gestures, pointer acceleration, IME, clipboard, drag and drop, or hot-plug. Only FIELD takes input; other windows show sample content. The cursor is a software sprite drawn on the framebuffer (no vsync, no hardware cursor). The compositor runs in the kernel as a task: moving it to a user-space service needs shared memory and an input/window IPC protocol, which the process model does not have yet.

@@ -1,5 +1,6 @@
 #include "compositor_task.h"
 #include "virtio_input.h"
+#include "xhci.h"
 #include "task.h"
 #include "clock.h"
 #include "../../input_core.h"
@@ -20,8 +21,8 @@ static void mmio_write(void *ctx, UINT32 off, UINT32 v) { *(volatile UINT32 *)((
 static const caldera_virtio_ops VOPS = { mmio_read, mmio_write };
 
 static mmio_t mmios[INPUT_MAX_DEVICES];
-static caldera_vinput devs[INPUT_MAX_DEVICES];
-static unsigned ndevs;
+static caldera_vinput devs[4];
+static unsigned ndevs, nusb, usb_base;
 static input_t input;
 static caldera_comp comp;
 static caldera_surface fb, bg, back;
@@ -60,6 +61,8 @@ static void log_line(const char *a, const char *b) {
     logf(buf);
 }
 
+static void usb_log(const char *s) { log_line(s, ""); }
+static void usb_emit(void *c, unsigned d, unsigned t, unsigned code, int v) { (void)c; input_feed(&input, d, t, code, v); }
 static void copy_words(volatile uint32_t *dst, const volatile uint32_t *src, UINT64 n) { for (UINT64 i = 0; i < n; ++i) dst[i] = src[i]; }
 static void copy_rect(const caldera_surface *dst, const caldera_surface *src, int x, int y, int w, int h) {
     for (int r = 0; r < h; ++r) copy_words(dst->px + (UINT64)(y + r) * dst->stride + x, src->px + (UINT64)(y + r) * src->stride + x, (UINT64)w);
@@ -98,6 +101,7 @@ static void compositor_task(void *unused) {
             for (unsigned n = 0; n < 256 && caldera_vinput_poll(&devs[d], &t, &c, &v) == 1; ++n) { input_feed(&input, d, t, c, v); ++stat_events; }
         }
         input_tick(&input, (uint32_t)((uint64_t)caldera_sched_ticks() * 1000u / (caldera_sched_hz() ? caldera_sched_hz() : 1000u)));   /* software key repeat */
+        if (nusb) caldera_usb_poll(usb_emit, 0, usb_base);
         input_event e;
         while (input_pop(&input, &e)) {
             unsigned f = caldera_comp_handle(&comp, &e); flags |= f;
@@ -136,7 +140,8 @@ int caldera_compositor_run(caldera_pmm *pmm, const CALDERA_HANDOFF *h, void (*lo
         log_line("input device: ", devs[ndevs].name);
         ++ndevs;
     }
-    if (!ndevs) return 0;
+    usb_base = ndevs; nusb = (unsigned)caldera_usb_init(pmm, usb_log);
+    if (!ndevs && !nusb) return 0;
     UINT64 pages = (words * 4 + 4095) / 4096;
     UINT64 bgmem = caldera_pmm_alloc_contiguous(pmm, pages), backmem = caldera_pmm_alloc_contiguous(pmm, pages);
     if (!bgmem || !backmem) { log_line("no memory for the back buffers", ""); return 0; }
@@ -150,7 +155,7 @@ int caldera_compositor_run(caldera_pmm *pmm, const CALDERA_HANDOFF *h, void (*lo
     update_status();
     caldera_desktop_wallpaper(&bg);
     draw_scene();
-    { char buf[96]; unsigned i = 0; const char *p = "running at "; for (; *p; ++p) buf[i++] = *p; put_num(buf, &i, h->Width); buf[i++] = 'x'; put_num(buf, &i, h->Height); const char *q = ", input devices: "; for (; *q; ++q) buf[i++] = *q; put_num(buf, &i, ndevs); buf[i] = 0; log_line(buf, ""); }
+    { char buf[96]; unsigned i = 0; const char *p = "running at "; for (; *p; ++p) buf[i++] = *p; put_num(buf, &i, h->Width); buf[i++] = 'x'; put_num(buf, &i, h->Height); const char *q = ", input devices: "; for (; *q; ++q) buf[i++] = *q; put_num(buf, &i, ndevs + nusb); buf[i] = 0; log_line(buf, ""); }
     gui_pmm = pmm;
     if (mount_session_volume(pmm)) {
         winsrv_init(&gui_srv, gui_alloc, gui_free); caldera_comp_set_winsrv(&comp, &gui_srv); gui_active = 1;

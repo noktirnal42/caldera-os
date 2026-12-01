@@ -6,7 +6,7 @@
  * applied (shift, caps lock). Absolute pointers (tablets, touchscreens, absolute touchpads) are scaled to the screen; relative pointers (mice,
  * relative touchpads) accumulate. Pure integer logic, host-tested, with no allocation: a bad or hostile device can only produce events inside the
  * screen and a bounded queue (overflow is counted and the newest events are dropped). */
-#define INPUT_MAX_DEVICES 4
+#define INPUT_MAX_DEVICES 8
 #define INPUT_QUEUE 128
 #define INPUT_PENDING_BUTTONS 8
 enum { EV_SYN = 0, EV_KEY = 1, EV_REL = 2, EV_ABS = 3 };
