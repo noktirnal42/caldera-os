@@ -24,5 +24,6 @@ tr -d '\r' < "$OUTLOG" | grep -aq "init: sockets: udp echo ok" || { print -u2 "F
 tr -d '\r' < "$OUTLOG" | grep -aq "init: sockets: tcp echo ok" || { print -u2 "FAIL: a user program did not complete the TCP echo through the socket calls"; exit 1; }
 grep -q "echoed 5000 bytes" "$LOG" || { print -u2 "FAIL: the host did not see the 5000-byte TCP session from the user program"; exit 1; }
 tr -d '\r' < "$OUTLOG" | grep -aq "init: sockets: http fetch ok" || { print -u2 "FAIL: the user-space HTTP client did not pass"; exit 1; }
+tr -d '\r' < "$OUTLOG" | grep -aq "network: ipv6 slaac=0x0000000000000001 global=0x000000000000FEC0.*ping6=0x0000000000000001" || { print -u2 "FAIL: no IPv6 address from the router advertisement, or no ICMPv6 echo reply from the gateway"; exit 1; }
 tr -d '\r' < "$OUTLOG" | grep -aq "network test passed" || { print -u2 "FAIL: the kernel did not report success"; exit 1; }
 print "network end-to-end test passed (kernel and host agree)"

@@ -213,6 +213,16 @@ int caldera_net_bringup_test(caldera_pmm *pmm, caldera_net_report *rep) {
         while (now_ms() - s0 < 1000 && !r.ping_ok) { pump(); r.ping_ok = (UINT32)caldera_net_ping_result(&net, &r.ping_ms); }
     }
     ok = ok && r.ping_ok;
+    if (ok) {                                                                                  /* IPv6 (informational): router discovery, SLAAC, then ping the QEMU gateway fec0::2 */
+        caldera_net6_start(&net, now_ms());
+        UINT64 s6 = now_ms(); while (now_ms() - s6 < 3000 && !net.v6.have_addr) pump();
+        r.v6_addr = (UINT32)net.v6.have_addr; for (int i = 0; i < 16; ++i) r.v6_global[i] = net.v6.addr[i];
+        UINT8 gw6[16] = { 0xFE, 0xC0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2 };
+        for (int attempt = 0; r.v6_addr && attempt < 4 && !r.v6_ping_ok; ++attempt) {
+            caldera_net6_ping(&net, gw6, 0xCA1E, (UINT16)(attempt + 1), 32);
+            UINT64 s0 = now_ms(); while (now_ms() - s0 < 1000 && !r.v6_ping_ok) { pump(); r.v6_ping_ok = (UINT32)caldera_net6_ping_result(&net, &r.v6_ping_ms); }
+        }
+    }
 
     if (ok && net.dns) {                                                     /* the host may have no upstream resolver: any valid reply counts */
         int s = caldera_udp_open(&net, 5353);

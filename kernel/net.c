@@ -53,6 +53,7 @@ void caldera_net_init(caldera_net *net, const UINT8 mac[6], caldera_net_tx_fn tx
     net->tx = tx; net->tx_ctx = tx_ctx;
     net->next_port = 49152;
     net->isn_counter = 0x1000;
+    caldera_net6_init(net);
 }
 
 void caldera_net_configure(caldera_net *net, UINT32 ip, UINT32 mask, UINT32 gateway, UINT32 dns) {
@@ -700,8 +701,9 @@ void caldera_net_input(caldera_net *net, const UINT8 *frame, UINT32 length, UINT
     net->now = now_ms;
     if (!frame || length < ETH_HDR || length > 2048) { ++net->stats.dropped; return; }
     ++net->stats.rx;
-    if (!same_mac(frame, net->mac) && !same_mac(frame, BROADCAST)) return;   /* not addressed to us */
     UINT16 type = rd16(frame + 12);
+    if (type == 0x86DD) { if (same_mac(frame, net->mac) || (frame[0] == 0x33 && frame[1] == 0x33)) caldera_net6_input(net, frame + 6, frame + ETH_HDR, length - ETH_HDR); return; }     /* IPv6: unicast or IPv6 multicast */
+    if (!same_mac(frame, net->mac) && !same_mac(frame, BROADCAST)) return;   /* not addressed to us */
     if (type == ETH_ARP) arp_input(net, frame + ETH_HDR, length - ETH_HDR);
     else if (type == ETH_IP) ip_input(net, frame + 6, frame + ETH_HDR, length - ETH_HDR);
 }
@@ -716,4 +718,5 @@ void caldera_net_tick(caldera_net *net, UINT64 now_ms) {
         else dhcp_send(net, net->dhcp.state == DHCP_DISCOVERING ? 1 : 3);
     }
     for (int i = 0; i < CALDERA_NET_TCP_CONNS; ++i) tcp_timer(net, &net->tcp[i]);
+    caldera_net6_tick(net, now_ms);
 }

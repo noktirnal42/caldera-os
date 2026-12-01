@@ -39,7 +39,8 @@ Everything below runs only on QEMU's ARM64 `virt` machine today. Nothing has run
 | Random numbers (`getrandom`, virtio-rng seed, never a weak fallback) | Done (QEMU only) | `docs/RANDOM.md`; no reseeding, no real-hardware RNG yet |
 | TLS 1.3, certificate validation, trust store, HTTPS fetch | Partial (QEMU + host) | TLS 1.3 client (ChaCha20-Poly1305, X25519, ECDSA/RSA), X.509 chain validation, `fetch https://` with redirects; verified against OpenSSL, a Python server, a corrupting proxy and live sites. Missing: AES-GCM suites, revocation, a clock/NTP (dates are unchecked without /ETC/TIME), a TLS server, session resumption |
 | NTP (SNTP client) | Done (QEMU; unauthenticated) | `ntp -s`; no NTS, no slewing |
-| IPv6, mDNS/DNS-SD, DHCPv6, firewall, routing table | Not started | |
+| IPv6 | Partial (kernel only) | `kernel/net6.c`: link-local + SLAAC from router advertisements, neighbour discovery, ICMPv6 echo, UDP; verified against an independent Python script (`tests/net6_test.c`) and in QEMU (SLAAC address and a ping6 to the gateway). Missing: TCP over IPv6, DNS AAAA/RDNSS, DHCPv6, duplicate address detection, extension headers/fragments, user-space sockets |
+| mDNS/DNS-SD, DHCPv6, firewall, routing table | Not started | |
 | Wi-Fi, Bluetooth, Ethernet drivers for real NICs | Not started | Wi-Fi needs vendor firmware and a full 802.11 + WPA stack |
 | Sockets API for applications | Partial | descriptors from `socket`: TCP client and server (`connect`, `listen`/`accept` with one waiting connection, read/write/close) and UDP (`bind`, `sendto`, `recvfrom`) with per-socket timeouts, gated by a network right; 8 sockets system-wide. Still missing: a real accept backlog, `select`/poll, non-blocking mode, socket options, IPv6, raw sockets, per-process limits |
 | Pseudo-terminals, Ctrl-C (interrupt = terminate), interactive Tether shell | Partial (QEMU only) | 2 ptys; console Ctrl-C and raw mode, window sizes, job control, real signals missing |

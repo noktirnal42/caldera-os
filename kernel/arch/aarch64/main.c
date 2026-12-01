@@ -315,6 +315,7 @@ void kernel_main(CALDERA_HANDOFF *handoff) {
             serial(" tcp="); hex64((UINT64)(INT64)nr.tcp_result); serial(" bytes="); hex64(nr.tcp_bytes);
             serial(" http="); hex64((UINT64)(INT64)nr.http_result); serial(" body bytes="); hex64(nr.http_bytes);
             serial(" frames rx/tx="); hex64(nr.frames_rx); serial("/"); hex64(nr.frames_tx); serial(" bad checksums="); hex64(nr.bad_checksums); serial("\r\n");
+            serial("CALDERA ARM64: network: ipv6 slaac="); hex64(nr.v6_addr); serial(" global="); for (int i = 0; i < 16; i += 2) { hex64(((UINT64)nr.v6_global[i] << 8) | nr.v6_global[i + 1]); serial(i < 14 ? ":" : ""); } serial(" ping6="); hex64(nr.v6_ping_ok); serial(" ping6-ms="); hex64(nr.v6_ping_ms); serial("\r\n");
             if (nok) serial("CALDERA ARM64: network test passed (virtio-net, DHCP, ARP, ICMP, DNS, UDP, TCP, HTTP)\r\n");
             else serial("CALDERA ARM64: network test failed\r\n");
         }

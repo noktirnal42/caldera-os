@@ -1,6 +1,7 @@
 #ifndef CALDERA_NET_H
 #define CALDERA_NET_H
 #include "../bootloader/uefi.h"
+#include "net6.h"
 
 /* A small IPv4 stack: Ethernet, ARP, ICMP echo, UDP, DHCP client, DNS (A records) and TCP (one outstanding window, no
  * congestion control). It does no I/O of its own: frames leave through a transmit callback, arrive through
@@ -64,6 +65,7 @@ typedef struct caldera_net {
     UINT16 next_port; UINT32 isn_counter;
     struct { int pending; UINT16 id, seq; UINT64 sent, rtt; int got; } ping;
     struct { caldera_dhcp_state state; UINT32 xid, offered_ip, server; UINT64 sent; UINT32 attempts; } dhcp;
+    caldera_net6 v6;                                          /* IPv6 (net6.c) */
     UINT8 txbuf[CALDERA_NET_FRAME_MAX + 64];
     struct { UINT64 rx, tx, dropped, bad_checksum, arp_requests, arp_replies, icmp_echo, udp, tcp_segments, tx_errors, rst_sent; } stats;
 } caldera_net;

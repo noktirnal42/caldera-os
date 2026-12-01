@@ -5,6 +5,7 @@ typedef struct {
     UINT32 found;                 /* a virtio-net device was present and initialised */
     UINT32 dhcp_bound, ip, gateway, dns;
     UINT32 ping_ok; UINT64 ping_ms;
+    UINT32 v6_addr, v6_ping_ok; UINT64 v6_ping_ms; UINT8 v6_global[16];   /* IPv6: a global address from the router advertisement (SLAAC), and an ICMPv6 echo to the gateway */
     int dns_result;               /* 0 not tried, 1 no reply, 2 valid reply without an address, 3 reply with an address */
     UINT32 dns_answer;
     int udp_result;               /* 0 skipped (no host server), 1 all datagrams echoed intact, -1 mismatch */

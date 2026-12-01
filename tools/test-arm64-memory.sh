@@ -30,7 +30,7 @@ build/tests/virtio_blk_test
 clang -std=c11 -Wall -Wextra -Werror tests/gpt_test.c kernel/gpt.c kernel/blockdev.c -o build/tests/gpt_test
 build/tests/gpt_test
 zsh tools/test-fat.sh
-clang -std=c11 -Wall -Wextra -Werror -Wno-unused-function tests/net_test.c kernel/net.c -o build/tests/net_test
+clang -std=c11 -Wall -Wextra -Werror -Wno-unused-function tests/net_test.c kernel/net.c kernel/net6.c -o build/tests/net_test
 build/tests/net_test
 clang -std=c11 -Wall -Wextra -Werror tests/virtio_net_test.c kernel/arch/aarch64/virtio_net.c kernel/arch/aarch64/virtio.c kernel/arch/aarch64/pmm.c kernel/lock.c -o build/tests/virtio_net_test
 build/tests/virtio_net_test
@@ -158,6 +158,9 @@ clang -std=c11 -Wall -Wextra -Werror $SAN tests/virtio_input_test.c kernel/arch/
 build/tests/virtio_input_test
 clang -std=c11 -Wall -Wextra -Werror $SAN tests/compositor_test.c kernel/gfx/compositor.c kernel/gfx/winsrv.c kernel/gfx/desktop.c kernel/gfx/gfx.c kernel/gfx/wallpaper.c kernel/gfx/wm.c kernel/input_core.c -o build/tests/compositor_test
 clang -std=c11 -Wall -Wextra -Werror $SAN tests/winsrv_test.c kernel/gfx/winsrv.c -o build/tests/winsrv_test
+python3 -I tools/gen_net6_script.py build/tests/net6-script.txt
+clang -std=c11 -Wall -Wextra -Werror $SAN tests/net6_test.c kernel/net.c kernel/net6.c -o build/tests/net6_test
+build/tests/net6_test build/tests/net6-script.txt
 build/tests/winsrv_test
 build/tests/compositor_test
 clang -std=c11 -Wall -Wextra -Werror tests/bootcfg_test.c kernel/bootcfg.c -o build/tests/bootcfg_test_plain
