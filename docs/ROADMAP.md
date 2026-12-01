@@ -72,11 +72,14 @@ Everything below runs only on QEMU's ARM64 `virt` machine today. Nothing has run
 | App class | Status |
 |---|---|
 | Terminal and shell, core command-line tools (coreutils, grep, ssh, curl) | Partial | a shell (pipes, redirection, `&&`/`||`, variables, scripts, interactive mode over the UART with line editing) and thirty-one utilities (`update nc host fetch httpd sleep uptime` and `echo cat ls wc mkdir rm cp grep head pwd tail sort uniq touch mv tee find tr cut seq basename dirname sed diff`); control flow (`if`/`elif`/`else`, `while`, `for`, `break`/`continue`, `test`/`[`, integer `let`) plus `$(...)` command substitution and `*`/`?` globbing, but no functions, `case`, background jobs, history, `awk`, `patch`, `ssh`; no graphical terminal |
-| File manager | Not started |
+| File manager | Partial (QEMU) | `user/files.c`: browse, select, open folders, scroll, rename, new folder, delete; verified against the disk image by `tools/test-files.sh`. No copy/move between folders, no opening files, no drag and drop, no icons or previews |
 | Web browser (an engine is a multi-year project by itself; porting WebKit/Chromium/Gecko needs most of sections 1-5 first) | Not started |
-| Text editor, office suite, PDF viewer, image viewer, media player | Not started |
+| Text editor | Partial (QEMU) | `user/edit.c`: ASCII text up to 64 KiB, cursor movement, mouse, scrolling, save; the saved file is checked byte for byte against an independent reference model (`tools/test-edit.sh`). No selection, clipboard, search, undo or Unicode. |
+| Office suite, PDF viewer, image viewer, media player | Not started |
 | Mail, calendar, contacts, messaging | Not started |
-| Settings, system monitor, calculator, screenshot, backup | Not started |
+| Settings | Partial (QEMU) | `user/settings.c`: time zone (applied through `tz`, remembered in `/ETC/TZ`), About, a Network page that cannot show addresses yet because the desktop session does not run the network service; nothing else is configurable because nothing else exists to configure (`tools/test-settings.sh`) |
+| Terminal | Partial (QEMU) | `user/term.c`: 80x24 text grid on a pty running `sh`, scrollback, Ctrl-C; no arrow keys, colours, resize or copy/paste (`tools/test-term.sh`) |
+| System monitor, calculator, screenshot, backup | Not started | `procinfo`/`sysinfo` syscalls exist for the monitor |
 | Developer tools: compiler/toolchain, debugger, package build system | Not started (the planned Codex, Claude and OpenCode desktop apps are Electron/native apps and need a browser-class runtime) |
 
 ## 7. Why this is a long road, honestly

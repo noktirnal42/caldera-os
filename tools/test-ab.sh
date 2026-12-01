@@ -8,7 +8,7 @@ cd "$ROOT_DIR"
 OUT="$ROOT_DIR/build/arm64"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/caldera-ab.XXXXXX")"
 IMG="$WORK/esp.img"
-trap 'pkill -f qemu-system-aarch64 2>/dev/null || true; rm -rf "$WORK"' EXIT
+trap 'pkill -f qemu-system-aarch64 2>/dev/null || true; mkdir -p build/ab-logs; cp "$WORK"/*.log build/ab-logs/ 2>/dev/null; rm -rf "$WORK"' EXIT
 rc=0
 pull() { rm -rf "$WORK/dir"; mkdir -p "$WORK/dir/EFI/CALDERA"; for n in KERNEL.BIN KERNELA.BIN KERNELB.BIN BOOT.CFG; do mcopy -i "$IMG" "::/EFI/CALDERA/$n" "$WORK/dir/EFI/CALDERA/$n" 2>/dev/null || true; done; }
 push() { for f in "$WORK"/dir/EFI/CALDERA/*; do mcopy -o -i "$IMG" "$f" "::/EFI/CALDERA/${f:t}"; done; }       # directory -> image
@@ -19,7 +19,9 @@ boot() { # seconds label : boot the image once and quit QEMU cleanly
   local sock="$WORK/mon.$2"
   ( CALDERA_MONITOR="$sock" CALDERA_ESP_IMAGE="$IMG" zsh tools/run-qemu-arm64.sh > "$WORK/$2.log" 2>&1 & )
   for i in $(seq 1 $1); do grep -aq "kernel entered after ExitBootServices" "$WORK/$2.log" && break; sleep 1; done
-  sleep 3; python3 -I "$ROOT_DIR/tools/qemu_quit.py" "$sock"; sleep 1; pkill -f qemu-system-aarch64 2>/dev/null || true; sleep 1
+  sleep 3; python3 -I "$ROOT_DIR/tools/qemu_quit.py" "$sock"; sleep 1; pkill -f qemu-system-aarch64 2>/dev/null || true
+  for w in $(seq 1 20); do pgrep -f qemu-system-aarch64 > /dev/null || break; sleep 0.5; done      # the next boot must not start while this QEMU still holds the disk image (a rare 4-failure flake came from that)
+  sleep 1
 }
 expect() { if tr -d '\r' < "$WORK/$1.log" | grep -aq -- "$2"; then print -- "ok:   $3"; else print -- "FAIL: $3 (log: $(tr -d '\r' < "$WORK/$1.log" | grep -a 'Caldera loader' | tr '\n' '|' | cut -c1-200))"; rc=1; fi }
 cfgis() { if cfg | grep -aq -- "$1"; then print -- "ok:   $2"; else print -- "FAIL: $2 (BOOT.CFG: $(cfg | tr '\n' '|'))"; rc=1; fi }
