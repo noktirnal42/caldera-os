@@ -208,6 +208,11 @@ int caldera_compositor_run(caldera_pmm *pmm, const CALDERA_HANDOFF *h, void (*lo
             INT64 gp = caldera_exec("/BIN/FILES.ELF", 0, CALDERA_CAP_GUI | CALDERA_CAP_DEBUG);
             log_line(gp > 0 ? "started /BIN/FILES.ELF" : "could not start /BIN/FILES.ELF", "");
         }
+        if (caldera_fat_stat(&sess_fs, "/ETC/EDIT.ON", &gi) == FAT_OK) {
+            static const char edit_args[] = "edit\0/NOTES.TXT";                                          /* the file to open: the program's own default, spelled out */
+            INT64 gp = caldera_exec_args("/BIN/EDIT.ELF", 2, edit_args, sizeof edit_args, CALDERA_CAP_GUI | CALDERA_CAP_DEBUG);
+            log_line(gp > 0 ? "started /BIN/EDIT.ELF" : "could not start /BIN/EDIT.ELF", "");
+        }
         if (caldera_fat_stat(&sess_fs, "/ETC/SHELL.ON", &gi) == FAT_OK) {                        /* a program that is the desktop's top bar (the window role BAR) */
             INT64 gp = caldera_exec("/BIN/GBAR.ELF", 0, CALDERA_CAP_GUI | CALDERA_CAP_SHELL | CALDERA_CAP_DEBUG);
             log_line(gp > 0 ? "started /BIN/GBAR.ELF" : "could not start /BIN/GBAR.ELF", "");

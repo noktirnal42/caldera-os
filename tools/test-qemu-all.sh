@@ -5,7 +5,7 @@
 cd "${0:A:h}/.."
 names=("$@")
 if [[ ${#names} == 0 ]]; then
-  names=(net rng clock time ipv6 httpd update update-https https tether kernel-update loader-update ab input gui roles term files usb usb-hub usb-hotplug usb-storage)
+  names=(net rng clock time ipv6 httpd update update-https https tether kernel-update loader-update ab input gui roles term files edit usb usb-hub usb-hotplug usb-storage)
 fi
 pass=0; fail=0; failed=()
 for n in $names; do
