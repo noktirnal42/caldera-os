@@ -104,6 +104,7 @@ typedef struct { int64_t unix_seconds; int32_t utoff, isdst; char abbr[8]; } cal
 #define CALDERA_BOOT_STATUS 0u
 #define CALDERA_BOOT_STAGE 1u
 #define CALDERA_BOOT_CONFIRM 2u
+#define CALDERA_BOOT_STAGE_LOADER 3u      /* (op 3, arg1 path on the system disk): write a verified boot-loader image to \EFI\BOOT\BOOTAA64.EFI, keeping a backup at \EFI\BOOT\BOOTAA64.BAK. */
 typedef struct { uint32_t esp_available, running_trial, tries, reserved; char running, active, trial, failed; } caldera_bootslot_status;
 #define CALDERA_SOCK_UDP 1
 #define CALDERA_SOCK_TCP 2

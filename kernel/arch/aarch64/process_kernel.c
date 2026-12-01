@@ -235,6 +235,19 @@ static INT64 ops_bootslot(caldera_process *p, UINT32 op, void *buf, UINT64 arg) 
         return res == 0 ? (INT64)slot : (res < 0 && res > -100 ? CALDERA_E_IO : res);
     }
     if (op == CALDERA_BOOT_CONFIRM) return caldera_boot_is_trial() ? caldera_esp_confirm(caldera_boot_slot()) : 0;
+    if (op == CALDERA_BOOT_STAGE_LOADER) {
+        if (!exec_fs || !exec_pmm) return CALDERA_E_NOENT;
+        caldera_fat_info info;
+        if (caldera_fat_stat(exec_fs, (const char *)buf, &info) != FAT_OK || (info.attr & CALDERA_FAT_ATTR_DIR) || info.size < 512 || info.size > 0x100000u) return CALDERA_E_NOENT;
+        UINT64 pages = (info.size + 4095) / 4096;
+        UINT8 *img = (UINT8 *)(UINTN)caldera_pmm_alloc_contiguous(exec_pmm, pages);
+        if (!img) return CALDERA_E_NOMEM;
+        UINT32 got = 0;
+        int r = caldera_fat_read(exec_fs, (const char *)buf, 0, img, info.size, &got);
+        INT64 res = r == FAT_OK && got == info.size ? caldera_esp_stage_loader(img, info.size) : CALDERA_E_IO;
+        caldera_pmm_free_range(exec_pmm, (UINT64)(UINTN)img, pages);
+        return res == 0 ? 0 : CALDERA_E_IO;
+    }
     return CALDERA_E_INVAL;
 }
 static INT64 ops_clock(UINT32 op, UINT64 arg, void *buf) {

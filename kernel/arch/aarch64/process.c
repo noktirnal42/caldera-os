@@ -607,6 +607,12 @@ static INT64 syscall_inner(caldera_process *p, UINT64 nr, const UINT64 a[6], con
             return ops->bootslot(p, CALDERA_BOOT_STAGE, path, a[2]);
         }
         if (a[0] == CALDERA_BOOT_CONFIRM) return ops->bootslot(p, CALDERA_BOOT_CONFIRM, 0, 0);
+        if (a[0] == CALDERA_BOOT_STAGE_LOADER) {
+            char path[CALDERA_PATH_MAX];
+            int n = copy_user_string(p, a[1], path, sizeof path);
+            if (n < 0) return n;
+            return ops->bootslot(p, CALDERA_BOOT_STAGE_LOADER, path, 0);
+        }
         return CALDERA_E_INVAL;
     }
     case CALDERA_SYS_POLL:

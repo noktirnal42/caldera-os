@@ -12,6 +12,8 @@ unsigned caldera_esp_pci_devices(void);
 int caldera_esp_read_cfg(caldera_bootcfg *cfg);               /* 1 if BOOT.CFG existed and parsed (otherwise *cfg is the default) */
 /* Write `kernel` (len bytes) to the inactive slot's file, then put that slot on trial with `tries` boots. *slot receives 'A' or 'B'. 0 or a negative error. */
 int caldera_esp_stage(const void *kernel, UINT32 len, unsigned tries, char *slot);
+/* Boot-loader self-update: verify + replace \EFI\BOOT\BOOTAA64.EFI, keeping \EFI\BOOT\BOOTAA64.BAK. `img` is a complete EFI application; `len` 512 B to 1 MiB. 0 or negative error. */
+int caldera_esp_stage_loader(const void *img, UINT32 len);
 int caldera_esp_confirm(char running_slot);                   /* 1 if the config changed (the trial became active) */
 void caldera_esp_shutdown(void);
 /* What the loader told us. */

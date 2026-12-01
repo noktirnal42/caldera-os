@@ -203,6 +203,25 @@ static int apply_key_changes(void) {
     return 0;
 }
 
+/* A boot loader in the manifest: download it, check size and SHA-256, and have the kernel replace \EFI\BOOT\BOOTAA64.EFI on the ESP (needs the BOOT right and ESP access). */
+#define LOADER_NEW "/UPDATE/LOADER.NEW"
+static int fetch_loader(void) {          /* phase 1, with the other downloads: BEFORE any program is replaced */
+    uint8_t d[32]; uint64_t sz;
+    if (http_get("/files/LOADER.EFI", LOADER_NEW) != 0 || hash_file(LOADER_NEW, d, &sz) != 0) { eprintf("update: could not download the boot loader\n"); return -1; }
+    if (sz != M.loader_size || !caldera_digest_equal(d, M.loader_sha256, 32)) { eprintf("update: the boot loader does not match the manifest (size or SHA-256)\n"); sys_unlink(LOADER_NEW); return -1; }
+    SAY("  downloaded and verified the boot loader (%d bytes)\n", (int)sz);
+    return 0;
+}
+static int stage_loader(void) {          /* phase 2 */
+    int64_t r = sys_bootslot(CALDERA_BOOT_STAGE_LOADER, (uint64_t)LOADER_NEW, 0);
+    sys_unlink(LOADER_NEW);
+    if (r == CALDERA_E_PERM) { eprintf("update: this program may not update the boot loader\n"); return -1; }
+    if (r == CALDERA_E_NOSYS) { eprintf("update: the kernel has no access to the EFI System Partition, so the boot loader cannot be updated\n"); return -1; }
+    if (r < 0) { eprintf("update: updating the boot loader failed (error %d); a backup of the old one is at \\EFI\\BOOT\\BOOTAA64.BAK\n", (int)r); return -1; }
+    SAY("update: boot loader updated (backup kept at \\EFI\\BOOT\\BOOTAA64.BAK); restart to use it\n");
+    return 0;
+}
+
 /* A kernel in the manifest: download it, check size and SHA-256, and have the kernel stage it in the inactive boot slot (needs the BOOT right and ESP access). */
 #define KERNEL_NEW "/UPDATE/KERNEL.NEW"
 static int fetch_kernel(void) {          /* phase 1, with the other downloads: BEFORE any program is replaced (the downloader itself may be one of them) */
@@ -232,8 +251,15 @@ static int cmd_check(int apply) {
     int key_changes = (M.ntrust || M.nrevoke) && (M.serial > have);
     if (key_changes && !apply) { SAY("update: version %s (serial %d) changes the trusted update keys: run 'update apply'\n", M.version, (int)M.serial); return 10; }
     int kernel_pending = M.has_kernel && M.serial > have;
+    int loader_flag = M.has_loader && M.serial > have;
     if (kernel_pending && !apply) { SAY("update: version %s (serial %d) includes a new kernel (%d bytes): run 'update apply'\n", M.version, (int)M.serial, (int)M.kernel_size); if (!nchanged) return 10; }
-    if (nchanged == 0 && kernel_pending && apply) { if (key_changes && apply_key_changes() != 0) return 1; if (fetch_kernel() != 0 || stage_kernel() != 0) return 1; save_serial(M.serial); return 0; }
+    if (loader_flag && !apply) { SAY("update: version %s (serial %d) includes a new boot loader (%d bytes): run 'update apply'\n", M.version, (int)M.serial, (int)M.loader_size); if (!nchanged && !kernel_pending) return 10; }
+    if (nchanged == 0 && (kernel_pending || loader_flag) && apply) {
+        if (key_changes && apply_key_changes() != 0) return 1;
+        if (kernel_pending && (fetch_kernel() != 0 || stage_kernel() != 0)) return 1;
+        if (loader_flag && (fetch_loader() != 0 || stage_loader() != 0)) return 1;
+        save_serial(M.serial); return 0;
+    }
     if (nchanged == 0) { if (key_changes && apply_key_changes() != 0) return 1; if (M.serial > have) save_serial(M.serial); SAY("update: up to date (version %s, serial %d)\n", M.version, (int)M.serial); return 0; }
     SAY("update: version %s (serial %d) is available: %d file(s) differ\n", M.version, (int)M.serial, (int)nchanged);
     for (unsigned k = 0; k < nchanged; ++k) SAY("  %s (%d bytes)\n", M.files[changed[k]].path, (int)M.files[changed[k]].size);
@@ -251,6 +277,7 @@ static int cmd_check(int apply) {
         SAY("  downloaded and verified %s\n", f->path);
     }
     if (kernel_pending && fetch_kernel() != 0) { clean_stage(); return 1; }
+    if (loader_flag && fetch_loader() != 0) { clean_stage(); sys_unlink(KERNEL_NEW); return 1; }
     if (key_changes && apply_key_changes() != 0) { clean_stage(); sys_unlink(KERNEL_NEW); return 1; }
     /* 2. journal, back up, swap, verify; any failure restores */
     if (write_file(JOURNAL, "applying\n", 9) != 0) { eprintf("update: cannot write the journal\n"); clean_stage(); return 1; }
@@ -272,6 +299,7 @@ static int cmd_check(int apply) {
         if (copy_file(stage, f->path) != 0 || !matches(f)) { eprintf("update: could not install %s\n", f->path); ok = 0; }
     }
     if (ok && kernel_pending && stage_kernel() != 0) ok = 0;
+    if (ok && loader_flag && stage_loader() != 0) ok = 0;
     if (!ok) { eprintf("update: restoring the previous files\n"); int r = rollback_files(); sys_unlink(JOURNAL); clean_stage(); return r == 0 ? 1 : 1; }
     save_serial(M.serial);
     sys_unlink(JOURNAL);

@@ -12,6 +12,7 @@
  *   version 0.9.0
  *   file /BIN/ECHO.ELF 4160 <64 hex digits of SHA-256>
  *   kernel <size> <64 hex digits> (optional: a complete kernel image, at most 512 KiB, to stage into the inactive boot slot; served as /files/KERNEL.BIN)
+ *   loader <size> <64 hex digits> (optional: a complete boot-loader image, 512 B to 1 MiB, to replace \EFI\BOOT\BOOTAA64.EFI; served as /files/LOADER.EFI)
  *   trust <64 hex digits>         (optional, up to 4: an Ed25519 key to start trusting; see kernel/update_trust.h)
  *   revoke <64 hex digits>        (optional, up to 4: a key to stop trusting for ever)
  *   sig <128 hex digits>          (optional until Ed25519 verification exists; ignored by the parser except for recording where it starts)
@@ -28,6 +29,7 @@ typedef struct {
     uint64_t serial;
     caldera_manifest_file files[CALDERA_MANIFEST_MAX_FILES]; unsigned count;
     int has_kernel; uint64_t kernel_size; uint8_t kernel_sha256[32];
+    int has_loader; uint64_t loader_size; uint8_t loader_sha256[32];   /* optional: a complete boot-loader image, served as /files/LOADER.EFI */
     uint8_t trust[CALDERA_MANIFEST_MAX_KEYS][32]; unsigned ntrust;        /* key changes carried by the (signed) manifest */
     uint8_t revoke[CALDERA_MANIFEST_MAX_KEYS][32]; unsigned nrevoke;
     int has_signature; uint8_t signature[64]; size_t signed_length;     /* the signature covers text[0 .. signed_length) */
