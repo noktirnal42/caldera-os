@@ -27,6 +27,8 @@ typedef struct {
     uint8_t buttons;                                    /* bit n: button n is down */
     int moved, scroll;                                  /* this frame's pending movement and scrolling */
     struct { uint8_t button, down; } pend[INPUT_PENDING_BUTTONS]; int npend;
+    uint32_t repeat_code, repeat_at_ms; unsigned repeat_on;      /* key-repeat state (repeat_on: a key is armed) */
+    uint32_t now_ms;
     input_event q[INPUT_QUEUE]; unsigned head, count, dropped;
 } input_t;
 void input_init(input_t *in, int screen_w, int screen_h);
@@ -34,6 +36,11 @@ void input_init(input_t *in, int screen_w, int screen_h);
 void input_set_abs_range(input_t *in, unsigned dev, unsigned axis, int min, int max);
 void input_feed(input_t *in, unsigned dev, unsigned type, unsigned code, int value);
 int input_pop(input_t *in, input_event *out);           /* 1 and fills *out, or 0 if the queue is empty */
+/* Software key repeat: after INPUT_REPEAT_DELAY_MS a held repeatable key repeats every INPUT_REPEAT_INTERVAL_MS until released. `now_ms` is a
+ * monotonic millisecond clock. Repeats go through the same US-layout mapping as the original press. */
+#define INPUT_REPEAT_DELAY_MS 400u
+#define INPUT_REPEAT_INTERVAL_MS 50u
+void input_tick(input_t *in, uint32_t now_ms);
 void input_set_pointer(input_t *in, int x, int y);       /* warp the pointer (clamped); queues nothing */
 int input_modifiers(const input_t *in);
 #endif

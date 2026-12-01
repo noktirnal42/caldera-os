@@ -59,17 +59,17 @@ int input_pop(input_t *in, input_event *out) {
     return 1;
 }
 
-static void emit_key(input_t *in, unsigned code) {
-    if (code >= 128) return;
+static int emit_key(input_t *in, unsigned code) {
+    if (code >= 128) return 0;
     int mods = input_modifiers(in);
     int shift = mods & INPUT_MOD_SHIFT;
     unsigned plain = plain_map[code];
     int letter = plain >= 'a' && plain <= 'z';
     int use_shift = letter ? (shift != 0) != (in->caps != 0) : shift != 0;
     unsigned ch = use_shift ? shift_map[code] : plain;
-    if (!ch) return;                                                                  /* modifiers and keys we have no meaning for */
+    if (!ch) return 0;                                                                /* modifiers and keys we have no meaning for */
     input_event e = { INPUT_EV_KEY, in->x, in->y, 0, 0, (int)ch, mods };
-    push(in, &e);
+    push(in, &e); return 1;
 }
 
 static void flush_frame(input_t *in) {
@@ -110,11 +110,28 @@ void input_feed(input_t *in, unsigned dev, unsigned type, unsigned code, int val
         else if (code == BTN_MIDDLE) set_button(in, 2, value != 0);
         else if (code < 256) {
             int was = key_down(in, code);
-            if (value == 0) { in->keys[code >> 3] = (uint8_t)(in->keys[code >> 3] & ~(1u << (code & 7))); return; }
+            if (value == 0) { in->keys[code >> 3] = (uint8_t)(in->keys[code >> 3] & ~(1u << (code & 7))); if (in->repeat_on && in->repeat_code == code) in->repeat_on = 0; return; }
             if (value == 2 && !was) return;                                           /* a repeat for a key we never saw go down */
             if (value == 1 && was) return;                                            /* a duplicate press */
-            if (value == 1) { in->keys[code >> 3] = (uint8_t)(in->keys[code >> 3] | (1u << (code & 7))); if (code == K_CAPS) in->caps = !in->caps; }
-            emit_key(in, code);
+            if (value == 1) {
+                in->keys[code >> 3] = (uint8_t)(in->keys[code >> 3] | (1u << (code & 7))); if (code == K_CAPS) in->caps = !in->caps;
+                /* arm software key repeat if this key produces output */
+                in->repeat_code = code; in->repeat_at_ms = in->now_ms + INPUT_REPEAT_DELAY_MS;
+                { if (emit_key(in, code)) in->repeat_on = 1; else in->repeat_on = 0; return; }
+            }
+            emit_key(in, code);                                                       /* a hardware repeat (value == 2) */
+            if (in->repeat_on && in->repeat_code == code) in->repeat_at_ms = in->now_ms + INPUT_REPEAT_INTERVAL_MS;
         }
     }
+}
+
+void input_tick(input_t *in, uint32_t now_ms) {
+    in->now_ms = now_ms;
+    if (!in->repeat_on || !in->repeat_code) return;
+    unsigned code = in->repeat_code;
+    if (!key_down(in, code)) { in->repeat_on = 0; return; }                           /* released */
+    if ((int32_t)(now_ms - in->repeat_at_ms) < 0) return;
+    if (emit_key(in, code)) in->repeat_at_ms = now_ms + INPUT_REPEAT_INTERVAL_MS; else in->repeat_on = 0;
+    /* coalesce missed intervals so a busy frame cannot cause a burst */
+    if ((int32_t)(in->repeat_at_ms - now_ms) < 0) in->repeat_at_ms = now_ms + INPUT_REPEAT_INTERVAL_MS;
 }

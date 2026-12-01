@@ -70,6 +70,7 @@ static void compositor_task(void *unused) {
             UINT16 t, c; int v;
             for (unsigned n = 0; n < 256 && caldera_vinput_poll(&devs[d], &t, &c, &v) == 1; ++n) { input_feed(&input, d, t, c, v); ++stat_events; }
         }
+        input_tick(&input, (uint32_t)((uint64_t)caldera_sched_ticks() * 1000u / (caldera_sched_hz() ? caldera_sched_hz() : 1000u)));   /* software key repeat */
         input_event e;
         while (input_pop(&input, &e)) {
             unsigned f = caldera_comp_handle(&comp, &e); flags |= f;

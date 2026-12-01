@@ -141,6 +141,27 @@ int main(void) {
         }
     }
     assert(pops > 1000);
+
+    /* software key repeat: nothing before the delay, then every interval while held; releasing stops; non-producing keys don't repeat */
+    { input_t r; input_init(&r, 800, 600); input_event ev;
+      input_feed(&r, 0, EV_KEY, 16, 1);                                    /* press 'q' (keycode 16) */
+      assert(input_pop(&r, &ev) && ev.key == 'q'); assert(!input_pop(&r, &ev));
+      input_tick(&r, 100); assert(!input_pop(&r, &ev));                    /* too soon */
+      input_tick(&r, INPUT_REPEAT_DELAY_MS); assert(input_pop(&r, &ev) && ev.key == 'q'); assert(!input_pop(&r, &ev));
+      input_tick(&r, INPUT_REPEAT_DELAY_MS + 10); assert(!input_pop(&r, &ev));   /* not yet another interval */
+      input_tick(&r, INPUT_REPEAT_DELAY_MS + INPUT_REPEAT_INTERVAL_MS); assert(input_pop(&r, &ev) && ev.key == 'q');
+      int n = 0; while (input_pop(&r, &ev)) ++n; assert(n == 0);
+      input_feed(&r, 0, EV_KEY, 16, 0);                                    /* release */
+      input_tick(&r, INPUT_REPEAT_DELAY_MS + 10 * INPUT_REPEAT_INTERVAL_MS); assert(!input_pop(&r, &ev));
+      /* a held modifier alone never repeats */
+      input_feed(&r, 0, EV_KEY, 42, 1);                                    /* left shift */
+      input_tick(&r, 1000); assert(!input_pop(&r, &ev));
+      /* repeat uses current modifiers: shift+q repeats 'Q' */
+      input_feed(&r, 0, EV_KEY, 16, 1); assert(input_pop(&r, &ev) && ev.key == 'Q');
+      input_tick(&r, 1000 + INPUT_REPEAT_DELAY_MS); assert(input_pop(&r, &ev) && ev.key == 'Q');
+      /* releasing the other key disarms */
+      input_feed(&r, 0, EV_KEY, 16, 0); input_tick(&r, 100000); assert(!input_pop(&r, &ev)); }
+
     printf("input core test passed (%llu events decoded)\n", pops);
     return 0;
 }

@@ -60,7 +60,7 @@ Everything below runs only on QEMU's ARM64 `virt` machine today. Nothing has run
 | Area | Status | Notes |
 |---|---|---|
 | 2D drawing library and a static desktop preview | Partial | `kernel/gfx/` (clipped fills, blends, rings, text in an original 5x7 font) drawing the Caldera scene on the UEFI framebuffer; composed after the moodboard in `docs/design/caldera-moodboard.png` (the design target): geothermal wallpaper, top bar, Vault/Field/Climate sample windows, command dock; verified by a host test (fuzzed with canaries) and a real QEMU screendump (`tools/screenshot-arm64.sh`). It is a picture: no window system, no compositor, no input devices, no GPU |
-| Compositor, window manager, input handling | Partial (QEMU only) | `kernel/gfx/compositor.c` + `wm.c` + `kernel/input_core.c` + virtio-input (keyboard, tablet, mouse), verified by injected input in QEMU (`tools/test-input.sh`); missing: user-space windows/clients, a toolkit, USB HID, key repeat/layouts, gestures, GPU, vsync (`docs/INPUT.md`) |
+| Compositor, window manager, input handling | Partial (QEMU only) | `kernel/gfx/compositor.c` + `wm.c` + `kernel/input_core.c` + virtio-input (keyboard, tablet, mouse), verified by injected input in QEMU (`tools/test-input.sh`); missing: user-space windows/clients, a toolkit, USB HID, key layouts (key repeat done: 400 ms/50 ms), gestures, GPU, vsync (`docs/INPUT.md`) |
 | Fonts, text shaping and rendering, internationalisation, input methods | Not started | |
 | Toolkit / app framework (and the planned Swift SDK) | Not started | |
 | Notifications, settings, lock screen, accessibility (screen reader, magnifier) | Not started | |
