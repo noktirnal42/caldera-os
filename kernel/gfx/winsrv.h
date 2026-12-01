@@ -16,12 +16,13 @@
 enum { WIN_EV_POINTER_MOVE = 1, WIN_EV_POINTER_DOWN = 2, WIN_EV_POINTER_UP = 3, WIN_EV_KEY = 4, WIN_EV_RESIZE = 5 };    /* RESIZE: x, y = the size the user gave the window body */
 typedef struct { uint32_t kind; int32_t x, y, button_or_key; uint32_t mods; } win_event;     /* x, y relative to the window body; key as in input_core.h */
 typedef struct {
-    int used; uint32_t owner, id; int w, h; uint32_t *px; char title[WIN_TITLE];
+    int used; uint32_t owner, id; int w, h; uint32_t *px; char title[WIN_TITLE]; uint64_t uva;      /* uva: where the owner has the picture mapped (0 if not) */
     win_event q[WIN_QUEUE]; unsigned head, count, dropped;
 } win_client;
 typedef struct {
     win_client w[WIN_MAX]; uint32_t next_id; unsigned generation;                        /* generation changes whenever a picture or the set of windows changes */
     void *(*alloc)(uint64_t bytes); void (*release)(void *p, uint64_t bytes);
+    void (*unmap)(const win_client *c);              /* called before a mapped picture is freed or replaced: take it out of the owner's address space */
 } winsrv;
 void winsrv_init(winsrv *s, void *(*alloc)(uint64_t), void (*release)(void *, uint64_t));
 /* A new window for `owner`: its id (> 0), or 0 if the size is out of range, the owner or the table is full, or memory ran out. The picture starts dark. */

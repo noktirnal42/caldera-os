@@ -3,9 +3,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../kernel/gfx/winsrv.h"
+static int unmaps; static void unm(const win_client *c) { assert(c->uva); ++unmaps; }
 static long live, allocs; static void *al(uint64_t b) { if (allocs < 0) return 0; ++live; return calloc(1, (size_t)b); } static void rel(void *p, uint64_t b) { (void)b; --live; free(p); }
 int main(void) {
-    winsrv s; winsrv_init(&s, al, rel);
+    winsrv s; winsrv_init(&s, al, rel); s.unmap = unm;
     assert(winsrv_create(&s, 5, 10, 10, "x") == 0 && winsrv_create(&s, 5, 641, 100, "x") == 0 && winsrv_create(&s, 5, 100, 481, "x") == 0 && winsrv_create(&s, 0, 100, 100, "x") == 0 && winsrv_create(&s, WIN_ANY_OWNER, 100, 100, "x") == 0);
     uint32_t a = winsrv_create(&s, 5, 320, 200, "ONE"), b = winsrv_create(&s, 5, 64, 48, "TWO"); assert(a && b && a != b && live == 2);
     assert(winsrv_create(&s, 5, 100, 100, "THREE") == 0);                                   /* two per process */
@@ -19,6 +20,10 @@ int main(void) {
     { uint32_t r1 = winsrv_create(&s, 9, 100, 80, "R"); assert(r1 && live == 3); unsigned gg = s.generation; assert(winsrv_resize(&s, r1, 9, 200, 150) && winsrv_get(&s, r1, 9)->w == 200 && winsrv_get(&s, r1, 9)->h == 150 && s.generation != gg && live == 3 && winsrv_get(&s, r1, 9)->px[200 * 150 - 1] == 0x0E1012u);
       assert(!winsrv_resize(&s, r1, 9, 10, 10) && !winsrv_resize(&s, r1, 9, 641, 100) && !winsrv_resize(&s, r1, 8, 100, 100) && !winsrv_resize(&s, 99, 9, 100, 100) && winsrv_get(&s, r1, 9)->w == 200);
       allocs = -1; assert(!winsrv_resize(&s, r1, 9, 100, 100) && winsrv_get(&s, r1, 9)->w == 200 && live == 3); allocs = 0; assert(winsrv_close(&s, r1, 9) && live == 2); }
+    /* a mapped picture is taken out of its owner\'s address space before it is freed or replaced; unmapped ones are not reported */
+    { uint32_t m1 = winsrv_create(&s, 12, 100, 80, "M"); winsrv_get(&s, m1, 12)->uva = 0x1000000; unmaps = 0;
+      assert(winsrv_resize(&s, m1, 12, 120, 90) && unmaps == 1 && winsrv_get(&s, m1, 12)->uva == 0); assert(winsrv_close(&s, m1, 12) && unmaps == 1);
+      uint32_t m2 = winsrv_create(&s, 13, 100, 80, "N"); winsrv_get(&s, m2, 13)->uva = 0x1200000; assert(winsrv_close_owner(&s, 13) == 1 && unmaps == 2); }
     unsigned g = s.generation; assert(winsrv_close(&s, a, 6) == 0 && winsrv_close(&s, a, 5) == 1 && s.generation != g && live == 1 && winsrv_pop_event(&s, a, 5, &o) == -1);   /* closed: the client learns */
     uint32_t c = winsrv_create(&s, 7, 100, 100, "C"); assert(c && live == 2); assert(winsrv_close_owner(&s, 5) == 1 && live == 1 && winsrv_close_owner(&s, 5) == 0);
     allocs = -1; assert(winsrv_create(&s, 8, 100, 100, "D") == 0); allocs = 0;               /* out of memory */

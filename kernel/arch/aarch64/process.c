@@ -62,6 +62,7 @@ int caldera_process_create(caldera_process *p, caldera_pmm *pmm, const caldera_p
     if (data_bytes > h.data_size) data_bytes = h.data_size;
 
     if (!caldera_pt_fork(kernel_pt, &p->pt, owned_alloc, p, CALDERA_USER_BASE)) goto fail;
+    p->user_rw_attrs = caldera_pt_attrs(CALDERA_PT_USER_RW, mair);
     UINT64 text = owned_block(p, h.text_size / PAGE);
     UINT64 data = h.data_size ? owned_block(p, h.data_size / PAGE) : 0;
     UINT64 stack = owned_block(p, CALDERA_USER_STACK_PAGES);
@@ -98,6 +99,7 @@ int caldera_process_create_elf(caldera_process *p, caldera_pmm *pmm, const calde
     caldera_elf_image elf;
     if (caldera_elf_parse(file, size, CALDERA_USER_BASE, CALDERA_USER_GUARD, &elf) != ELF_OK) return 0;   /* nothing allocated yet */
     if (!caldera_pt_fork(kernel_pt, &p->pt, owned_alloc, p, CALDERA_USER_BASE)) goto fail;
+    p->user_rw_attrs = caldera_pt_attrs(CALDERA_PT_USER_RW, mair);
     for (UINT32 i = 0; i < elf.segment_count; ++i) {
         const caldera_elf_segment *s = &elf.segments[i];
         UINT64 pages = (s->memsz + PAGE - 1) / PAGE;
@@ -172,6 +174,12 @@ static int user_range(const caldera_process *p, UINT64 uva, UINT64 n, int write)
         if (!user_page(p, page, write, &ka)) return 0;
     return 1;
 }
+
+int caldera_process_map_shared(caldera_process *p, UINT64 uva, UINT64 pa, UINT64 pages) {
+    if (!p || p->state != PROC_READY || !p->user_rw_attrs || !pages || pages > 512 || ((uva | pa) & (PAGE - 1)) || uva < 0x1000000ULL || uva + pages * PAGE > 0x40000000ULL) return 0;
+    return caldera_pt_map(&p->pt, uva, pa, pages * PAGE, p->user_rw_attrs);
+}
+void caldera_process_unmap_shared(caldera_process *p, UINT64 uva, UINT64 pages) { if (p && p->pt.root && pages) caldera_pt_unmap(&p->pt, uva, pages * PAGE); }
 
 int caldera_process_copy_in(const caldera_process *p, void *dst, UINT64 uva, UINT64 n) {
     if (!user_range(p, uva, n, 0)) return 0;

@@ -85,6 +85,13 @@ static void test_config(UINT32 start_level, UINT32 entries) {
     assert(caldera_pt_map(&pt, 0x40001000, 0x40001000, 0x1000, RX));
     assert(caldera_pt_translate(&pt, 0x40001000, &pa, &at) && at == RW);
 
+    /* unmap: 4 KiB pages go, neighbours and blocks stay, nothing else is touched */
+    assert(caldera_pt_map(&pt, 0x80000000, 0x90000000, 0x5000, RW) && caldera_pt_unmap(&pt, 0x80001000, 0x2000) == 2);
+    assert(caldera_pt_translate(&pt, 0x80000fff, &pa, &at) && !caldera_pt_translate(&pt, 0x80001000, &pa, &at) && !caldera_pt_translate(&pt, 0x80002fff, &pa, &at) && caldera_pt_translate(&pt, 0x80003000, &pa, &at) && pa == 0x90003000);
+    assert(caldera_pt_unmap(&pt, 0x80001000, 0x2000) == 0 && caldera_pt_unmap(&pt, 0x20000000, 0x1000) == 0 && caldera_pt_unmap(&pt, 0x80000001, 0x1000) == 0 && caldera_pt_unmap(&pt, 0x80000000, 0) == 0 && caldera_pt_unmap(0, 0, 0x1000) == 0);   /* already gone, never mapped, unaligned */
+    assert(caldera_pt_unmap(&pt, 0x40000000, 0x2000) == 0 && caldera_pt_translate(&pt, 0x40000000, &pa, &at));                                                                                                            /* a 2 MiB block is not a 4 KiB page: untouched */
+    assert(caldera_pt_unmap(&pt, 0x80000000, 0x5000) == 3 && !caldera_pt_translate(&pt, 0x80004000, &pa, &at));
+
     /* guard hole: stays unmapped, neighbors map, later maps do not fill it */
     assert(caldera_pt_reserve(&pt, 0x60005000, 0x1000));
     assert(caldera_pt_map(&pt, 0x60000000, 0x60000000, 0x200000, RW));

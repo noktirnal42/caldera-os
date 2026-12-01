@@ -34,6 +34,10 @@ static winsrv gui_srv; static int gui_active; static caldera_pmm *gui_pmm;
 winsrv *caldera_gui_winsrv(void) { return gui_active ? &gui_srv : 0; }
 static void *gui_alloc(uint64_t bytes) { UINT64 pages = (bytes + 4095) / 4096; return (void *)(UINTN)caldera_pmm_alloc_contiguous(gui_pmm, pages); }
 static void gui_free(void *p, uint64_t bytes) { caldera_pmm_free_range(gui_pmm, (UINT64)(UINTN)p, (bytes + 4095) / 4096); }
+static void gui_unmap(const win_client *c) {
+    caldera_process *p = caldera_process_lookup(c->owner);
+    if (p && p->state == PROC_READY) { caldera_process_unmap_shared(p, c->uva, ((UINT64)c->w * (UINT64)c->h * 4 + 4095) / 4096); __asm__ volatile("dsb ishst; tlbi vmalle1is; dsb ish; isb" ::: "memory"); }
+}
 static caldera_vblk sess_vb; static caldera_blockdev sess_disk, sess_part; static caldera_blockview sess_view; static caldera_fat sess_fs; static caldera_gpt sess_gpt;
 static int sess_rd(void *c, UINT64 s, UINT32 n, void *b) { return caldera_vblk_read(c, s, n, b) == VBLK_OK ? 0 : -1; }
 static int sess_wr(void *c, UINT64 s, UINT32 n, const void *b) { return caldera_vblk_write(c, s, n, b) == VBLK_OK ? 0 : -1; }
@@ -158,7 +162,7 @@ int caldera_compositor_run(caldera_pmm *pmm, const CALDERA_HANDOFF *h, void (*lo
     { char buf[96]; unsigned i = 0; const char *p = "running at "; for (; *p; ++p) buf[i++] = *p; put_num(buf, &i, h->Width); buf[i++] = 'x'; put_num(buf, &i, h->Height); const char *q = ", input devices: "; for (; *q; ++q) buf[i++] = *q; put_num(buf, &i, ndevs + nusb); buf[i] = 0; log_line(buf, ""); }
     gui_pmm = pmm;
     if (mount_session_volume(pmm)) {
-        winsrv_init(&gui_srv, gui_alloc, gui_free); caldera_comp_set_winsrv(&comp, &gui_srv); gui_active = 1;
+        winsrv_init(&gui_srv, gui_alloc, gui_free); gui_srv.unmap = gui_unmap; caldera_comp_set_winsrv(&comp, &gui_srv); gui_active = 1;
         caldera_exec_set_volume(&sess_fs, pmm);
         log_line("desktop session: system disk mounted, programs may open windows", "");
     }

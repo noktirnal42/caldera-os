@@ -28,6 +28,7 @@ typedef struct caldera_process {
     caldera_fdtable fds;
     char cwd[CALDERA_PATH_MAX];         /* working directory: always absolute and normalised; relative paths resolve against it */
     int task;                      /* scheduler slot, or -1 */
+    UINT64 user_rw_attrs;          /* page attributes for user read/write memory (for shared mappings) */
     caldera_pt pt;                 /* private tree: shared kernel mappings plus this process's user window */
     caldera_handle handles[CALDERA_PROC_HANDLES];
     caldera_proc_block blocks[CALDERA_PROC_BLOCKS]; /* every page this process owns (image, stack, tables) */
@@ -60,6 +61,10 @@ int caldera_process_grant(caldera_process *p, UINT32 slot, caldera_channel *chan
 /* User memory access by software page-table walk, never by trusting the pointer: every page of the range
  * must be mapped and EL0-accessible (and writable for copy_out), whatever the active TTBR0 is. 1 on
  * success, 0 if any byte is not accessible; nothing is transferred on failure. */
+/* Map `pages` pages of memory the process does not own (a window server buffer) into its address space at `uva` (page-aligned, outside the image/stack window,
+ * in the same private page-table window as the image). The pages are not freed with the process. 1 on success. */
+int caldera_process_map_shared(caldera_process *p, UINT64 uva, UINT64 pa, UINT64 pages);
+void caldera_process_unmap_shared(caldera_process *p, UINT64 uva, UINT64 pages);
 int caldera_process_copy_in(const caldera_process *p, void *dst, UINT64 uva, UINT64 n);
 int caldera_process_copy_out(const caldera_process *p, UINT64 uva, const void *src, UINT64 n);
 

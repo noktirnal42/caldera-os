@@ -19,11 +19,13 @@ win_client *winsrv_get(winsrv *s, uint32_t id, uint32_t owner) {
     return 0;
 }
 void winsrv_touch(winsrv *s) { ++s->generation; }
-static void drop(winsrv *s, win_client *c) { if (c->px && s->release) s->release(c->px, (uint64_t)c->w * (uint64_t)c->h * 4); zero(c, sizeof *c); ++s->generation; }
+static void drop(winsrv *s, win_client *c) { if (c->uva && s->unmap) s->unmap(c); if (c->px && s->release) s->release(c->px, (uint64_t)c->w * (uint64_t)c->h * 4); zero(c, sizeof *c); ++s->generation; }
 int winsrv_resize(winsrv *s, uint32_t id, uint32_t owner, int w, int h) {
     win_client *c = winsrv_get(s, id, owner); if (!c || w < WIN_MIN_W || h < WIN_MIN_H || w > WIN_MAX_W || h > WIN_MAX_H) return 0;
     uint32_t *px = s->alloc ? (uint32_t *)s->alloc((uint64_t)w * (uint64_t)h * 4) : 0; if (!px) return 0;
     for (uint64_t i = 0; i < (uint64_t)w * (uint64_t)h; ++i) px[i] = 0x0E1012u;
+    if (c->uva && s->unmap) s->unmap(c);
+    c->uva = 0;
     if (c->px && s->release) s->release(c->px, (uint64_t)c->w * (uint64_t)c->h * 4);
     c->px = px; c->w = w; c->h = h; ++s->generation; return 1;
 }

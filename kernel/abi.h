@@ -89,6 +89,7 @@ typedef struct { int32_t fd; int16_t events, revents; } caldera_pollfd;   /* a n
 #define CALDERA_WIN_PRESENT 1u
 #define CALDERA_WIN_EVENT 2u
 #define CALDERA_WIN_CLOSE 3u
+#define CALDERA_WIN_MAP 5u         /* (id): map the window's picture into the program's address space and return its address: 32-bit 0xRRGGBB pixels, width*height of them, row after row with no padding; drawing there needs no PRESENT copy (PRESENT with a null pointer just says "redraw"). A RESIZE or closing the window unmaps it. */
 #define CALDERA_WIN_RESIZE 4u      /* (id, width, height): a new picture size (after a CALDERA_WINEV_RESIZE event, or for the program's own reasons) */
 enum { CALDERA_WINEV_MOVE = 1, CALDERA_WINEV_DOWN = 2, CALDERA_WINEV_UP = 3, CALDERA_WINEV_KEY = 4, CALDERA_WINEV_RESIZE = 5 };
 typedef struct { uint32_t kind; int32_t x, y, button_or_key; uint32_t mods; } caldera_win_event;   /* x, y relative to the window's picture; key: ASCII or the INPUT_KEY_* codes */

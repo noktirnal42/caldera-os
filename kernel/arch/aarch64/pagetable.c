@@ -159,6 +159,20 @@ int caldera_pt_translate(const caldera_pt *pt, UINT64 va, UINT64 *pa, UINT64 *at
     return 1;
 }
 
+UINT64 caldera_pt_unmap(caldera_pt *pt, UINT64 va, UINT64 size) {
+    if (!pt || !pt->root || size == 0 || ((va | size) & (CALDERA_PT_PAGE - 1)) || va + size < va) return 0;
+    UINT64 n = 0;
+    for (UINT64 off = 0; off < size; off += CALDERA_PT_PAGE) {
+        UINT64 a = va + off; volatile UINT64 *t = tbl(pt->root); UINT64 e, idx;
+        if (pt->start_level == 0) { idx = a >> 39; if (idx >= pt->root_entries) continue; e = t[idx]; if ((e & 3) != DESC_TABLE) continue; t = tbl(e & ADDR_MASK); idx = (a >> 30) & 511; }
+        else { idx = a >> 30; if (idx >= pt->root_entries) continue; }
+        e = t[idx]; if ((e & 3) != DESC_TABLE) continue; t = tbl(e & ADDR_MASK);
+        e = t[(a >> 21) & 511]; if ((e & 3) != DESC_TABLE) continue; t = tbl(e & ADDR_MASK);
+        if ((t[(a >> 12) & 511] & 3) == DESC_PAGE) { t[(a >> 12) & 511] = 0; ++n; }
+    }
+    return n;
+}
+
 static UINT64 copy_table(caldera_pt *dst, const volatile UINT64 *from) {
     UINT64 page = dst->alloc(dst->ctx);
     if (!page || (page & (CALDERA_PT_PAGE - 1))) return 0;

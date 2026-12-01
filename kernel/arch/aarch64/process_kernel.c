@@ -275,7 +275,13 @@ static INT64 ops_window(caldera_process *p, UINT64 op, UINT64 a1, UINT64 a2, UIN
     }
     win_client *w = winsrv_get(srv, (UINT32)a1, p->pid);
     if (!w || a1 > 0xFFFFFFFFull) return CALDERA_E_BADHANDLE;
-    if (op == CALDERA_WIN_PRESENT) { if (!caldera_process_copy_in(p, w->px, a2, (UINT64)w->w * (UINT64)w->h * 4)) return CALDERA_E_FAULT; winsrv_touch(srv); return 0; }
+    if (op == CALDERA_WIN_MAP) {
+        UINT64 uva = 0x1000000ULL + (UINT64)(w - srv->w) * 0x200000ULL, pages = ((UINT64)w->w * (UINT64)w->h * 4 + 4095) / 4096;
+        if (w->uva) return (INT64)w->uva;
+        if (!caldera_process_map_shared(p, uva, (UINT64)(UINTN)w->px, pages)) return CALDERA_E_NOMEM;
+        w->uva = uva; return (INT64)uva;
+    }
+    if (op == CALDERA_WIN_PRESENT) { if (!a2) { winsrv_touch(srv); return 0; } if (!caldera_process_copy_in(p, w->px, a2, (UINT64)w->w * (UINT64)w->h * 4)) return CALDERA_E_FAULT; winsrv_touch(srv); return 0; }
     if (op == CALDERA_WIN_EVENT) {
         win_event e; int r = winsrv_pop_event(srv, (UINT32)a1, p->pid, &e);
         if (r < 0) return CALDERA_E_BADHANDLE;

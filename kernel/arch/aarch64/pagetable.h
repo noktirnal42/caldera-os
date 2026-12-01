@@ -62,6 +62,9 @@ int caldera_pt_reserve(caldera_pt *pt, UINT64 va, UINT64 size);
  * the caller can track the pages. Returns 0 on failure (dst unusable; pages already allocated are the
  * caller's to free). */
 int caldera_pt_fork(const caldera_pt *src, caldera_pt *dst, caldera_pt_alloc_fn alloc, void *ctx, UINT64 va);
+/* Clear the 4 KiB page mappings in [va, va+size) (page-aligned). Blocks, holes and unmapped pages are left alone; tables are kept. Returns how many pages were unmapped.
+ * The caller must invalidate the TLB on real hardware. */
+UINT64 caldera_pt_unmap(caldera_pt *pt, UINT64 va, UINT64 size);
 /* Software walk for tests/diagnostics. Returns 1 if va is mapped, filling pa and attribute bits. */
 int caldera_pt_translate(const caldera_pt *pt, UINT64 va, UINT64 *pa, UINT64 *attrs);
 #endif

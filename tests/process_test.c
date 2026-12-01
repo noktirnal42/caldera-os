@@ -201,6 +201,24 @@ static void test_copy(void) {
     caldera_process_destroy(p);
 }
 
+static void test_shared(void) {
+    caldera_process *p = make_proc(CALDERA_CAP_DEBUG); UINT64 pa, at; static UINT8 shared[3 * 4096] __attribute__((aligned(4096)));
+    UINT64 spa = (UINT64)(UINTN)shared;
+    assert(!caldera_process_map_shared(p, 0x400000, spa, 2) && !caldera_process_map_shared(p, 0x0FFF000, spa, 2) && !caldera_process_map_shared(p, 0x1000800, spa, 2) && !caldera_process_map_shared(p, 0x1000000, spa + 8, 2) &&
+           !caldera_process_map_shared(p, 0x1000000, spa, 0) && !caldera_process_map_shared(p, 0x1000000, spa, 513) && !caldera_process_map_shared(p, 0x3FFFF000, spa, 2) && !caldera_process_map_shared(0, 0x1000000, spa, 1));      /* the image window, unaligned, empty, too big, past 1 GiB */
+    assert(caldera_process_map_shared(p, 0x1000000, spa, 3) && caldera_pt_translate(&p->pt, 0x1001234, &pa, &at) && pa == spa + 0x1234 && (at & CALDERA_PT_AP_EL0) && !(at & CALDERA_PT_AP_RO) && (at & CALDERA_PT_UXN));
+    UINT8 v[16]; for (int i = 0; i < 16; ++i) v[i] = (UINT8)(0x30 + i);
+    assert(caldera_process_copy_out(p, 0x1000ff8, v, 16) && !memcmp(shared + 0xff8, v, 16));                                             /* the process writes, the kernel's buffer changes */
+    shared[0x2000] = 0x5A; UINT8 b = 0; assert(caldera_process_copy_in(p, &b, 0x1002000, 1) && b == 0x5A);                                /* and the other way round */
+    assert(!caldera_process_copy_in(p, &b, 0x1003000, 1));                                                                             /* one page past the mapping */
+    caldera_process_unmap_shared(p, 0x1000000, 3);
+    assert(!caldera_process_copy_in(p, &b, 0x1000000, 1) && !caldera_process_copy_out(p, 0x1002000, &b, 1) && !caldera_pt_translate(&p->pt, 0x1001000, &pa, &at));                 /* revoked */
+    assert(shared[0x2000] == 0x5A);                                                                                                    /* the memory itself is not touched or freed */
+    assert(caldera_process_map_shared(p, 0x1200000, spa, 1) && caldera_process_copy_in(p, &b, 0x1200000, 1));                            /* another window: another 2 MiB block */
+    caldera_process_unmap_shared(p, 0x1200000, 1); caldera_process_unmap_shared(0, 0, 1);
+    caldera_process_destroy(p);
+}
+
 static void test_syscalls(void) {
     caldera_process *p = make_proc(CALDERA_CAP_DEBUG);
     caldera_channel req, rsp;
@@ -861,6 +879,7 @@ int main(void) {
     test_bad_images();
     test_oom_cleanup();
     test_copy();
+    test_shared();
     test_syscalls();
     test_elf_process();
     test_spawn_wait();
