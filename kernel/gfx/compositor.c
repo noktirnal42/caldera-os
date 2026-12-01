@@ -23,6 +23,42 @@ void caldera_comp_init(caldera_comp *c, int w, int h) {
     caldera_desktop_layout(&c->wm, w, h);
 }
 void caldera_comp_set_status(caldera_comp *c, const char *s) { copy_str(c->status, sizeof c->status, s); }
+void caldera_comp_set_winsrv(caldera_comp *c, winsrv *s) { c->srv = s; c->ncl = 0; c->capture = 0; }
+static uint32_t client_of(const caldera_comp *c, int wm_id) { for (int i = 0; i < c->ncl; ++i) if (c->cl[i].wm_id == wm_id) return c->cl[i].cid; return 0; }
+int caldera_comp_sync_clients(caldera_comp *c) {
+    if (!c->srv) return 0;
+    int changed = 0;
+    for (int i = 0; i < c->ncl;) {                                                                  /* windows that are gone on either side */
+        win_client *w = winsrv_get(c->srv, c->cl[i].cid, WIN_ANY_OWNER); int in_wm = wm_get(&c->wm, c->cl[i].wm_id) != 0;
+        if (w && in_wm) { ++i; continue; }
+        if (w) winsrv_close(c->srv, c->cl[i].cid, WIN_ANY_OWNER);
+        if (in_wm) wm_remove(&c->wm, c->cl[i].wm_id);
+        if (c->capture == c->cl[i].cid) c->capture = 0;
+        c->cl[i] = c->cl[--c->ncl]; changed = 1;
+    }
+    for (int i = 0; i < WIN_MAX; ++i) {                                                             /* new client windows */
+        win_client *w = &c->srv->w[i]; if (!w->used) continue;
+        int known = 0; for (int k = 0; k < c->ncl; ++k) known |= c->cl[k].cid == w->id; if (known || c->ncl >= WIN_MAX) continue;
+        int n = c->ncl, id = wm_add(&c->wm, 90 + 28 * n, 90 + 24 * n, w->w + 2, w->h + c->wm.title_h + 2, w->title);
+        if (id) { c->cl[c->ncl].wm_id = id; c->cl[c->ncl].cid = w->id; ++c->ncl; changed = 1; }
+    }
+    return changed;
+}
+static void push_rel(caldera_comp *c, uint32_t cid, int kind, int x, int y, int bk, int mods) {
+    int wm_id = 0; for (int i = 0; i < c->ncl; ++i) if (c->cl[i].cid == cid) wm_id = c->cl[i].wm_id;
+    const wm_window *w = wm_get(&c->wm, wm_id); if (!w) return;
+    win_event e = { (uint32_t)kind, x - (w->x + 1), y - (w->y + c->wm.title_h + 1), bk, (uint32_t)mods }; winsrv_push_event(c->srv, cid, &e);
+}
+static int draw_client(void *ctx, int wm_id, const caldera_surface *s, int bx, int by, int bw, int bh) {
+    caldera_comp *c = ctx; uint32_t cid = client_of(c, wm_id); win_client *w = cid ? winsrv_get(c->srv, cid, WIN_ANY_OWNER) : 0; if (!w) return 0;
+    for (int y = 0; y < bh && y < w->h; ++y) {
+        int sy = by + y; if (sy < 0 || sy >= (int)s->height) continue;
+        int x0 = bx < 0 ? -bx : 0, x1 = bw < w->w ? bw : w->w; if (bx + x1 > (int)s->width) x1 = (int)s->width - bx;
+        volatile uint32_t *row = s->px + (uint64_t)sy * s->stride + bx; const uint32_t *src = w->px + y * w->w;
+        for (int x = x0; x < x1; ++x) { uint32_t v = src[x] & 0xFFFFFFu; row[x] = s->bgr ? ((v & 0xFF) << 16 | (v & 0xFF00) | (v >> 16)) : v; }              /* a straight copy of the client's pixels (0xRRGGBB) in the surface's pixel order */
+    }
+    return 1;
+}
 
 static const wm_window *window_by_title(const caldera_comp *c, const char *title) {
     for (int p = 0; p < c->wm.count; ++p) { const wm_window *w = &c->wm.win[c->wm.order[p]]; if (w->title[0] == title[0]) return w; }
@@ -54,6 +90,23 @@ static void type_char(caldera_comp *c, int key) {
 
 unsigned caldera_comp_handle(caldera_comp *c, const input_event *e) {
     unsigned out = 0; ++c->events;
+    if (c->srv && (e->kind == INPUT_EV_POINTER_MOVE || e->kind == INPUT_EV_POINTER_UP) && c->capture) {          /* a drag that started in a client window belongs to it */
+        c->px = e->x; c->py = e->y; push_rel(c, c->capture, e->kind == INPUT_EV_POINTER_MOVE ? WIN_EV_POINTER_MOVE : WIN_EV_POINTER_UP, e->x, e->y, e->button, e->mods);
+        if (e->kind == INPUT_EV_POINTER_UP) c->capture = 0;
+        return COMP_CURSOR;
+    }
+    if (c->srv && e->kind == INPUT_EV_POINTER_DOWN && e->button == 0 && caldera_desktop_dock_hit(c->w, c->h, e->x, e->y) < 0) {
+        wm_zone z; int hit = wm_hit(&c->wm, e->x, e->y, &z); uint32_t cid = hit ? client_of(c, hit) : 0;
+        if (cid && z == WM_ZONE_BODY) {
+            c->px = e->x; c->py = e->y; wm_raise(&c->wm, hit); c->capture = cid; ++c->clicks;
+            push_rel(c, cid, WIN_EV_POINTER_DOWN, e->x, e->y, e->button, e->mods); note(c, "focus ", wm_get(&c->wm, hit)->title, 0, 0, 0);
+            return COMP_SCENE | COMP_CURSOR | COMP_NOTE;
+        }
+    }
+    if (e->kind == INPUT_EV_KEY && c->srv && !((e->mods & INPUT_MOD_ALT) && e->key == '\t')) {
+        uint32_t cid = client_of(c, c->wm.focus);
+        if (cid) { push_rel(c, cid, WIN_EV_KEY, c->px, c->py, e->key, e->mods); return 0; }
+    }
     if (e->kind == INPUT_EV_POINTER_MOVE) {
         c->px = e->x; c->py = e->y; out |= COMP_CURSOR;
         if (c->wm.drag != WM_DRAG_NONE && wm_pointer(&c->wm, WM_EV_MOVE, e->x, e->y)) out |= COMP_SCENE;
@@ -97,7 +150,7 @@ unsigned caldera_comp_handle(caldera_comp *c, const input_event *e) {
 
 void caldera_comp_render(const caldera_comp *c, const caldera_surface *s) {
     static const char *lines[] = { "Click a window to focus it.", "Drag a title bar to move it and", "the corner to resize it. Click", "a dock tile to open its window." };
-    caldera_desktop_content content = { "Strata", lines, 4, c->status[0] ? c->status : "LIVE", c->text };
+    caldera_desktop_content content = { "Strata", lines, 4, c->status[0] ? c->status : "LIVE", c->text, c->srv ? draw_client : 0, (void *)c };
     caldera_desktop_windows(s, &c->wm, &content);
     caldera_desktop_chrome(s, &content);
 }

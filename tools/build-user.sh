@@ -24,12 +24,14 @@ for m in tls x509; do "$CC" -target aarch64-none-elf -ffreestanding -fno-stack-p
 EXTRA[fetch]="$OUT/tlscore.o $OUT/x509core.o $OUT/ecdsa.o $OUT/bignum.o $OUT/x25519.o $OUT/hkdf.o $OUT/chacha20poly1305.o $OUT/sha256.o $OUT/sha512.o"
 "$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic -Wall -Wextra -Werror -I kernel -c kernel/timeutil.c -o "$OUT/timeutil.o"
 "$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic -Wall -Wextra -Werror -I kernel -c kernel/sntp.c -o "$OUT/sntp.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic -Wall -Wextra -Werror -I kernel -c kernel/gfx/gfx.c -o "$OUT/gfxcore.o"
+EXTRA[gdemo]="$OUT/gfxcore.o"
 EXTRA[date]="$OUT/timeutil.o"
 "$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic -Wall -Wextra -Werror -I kernel -c kernel/ntp_auth.c -o "$OUT/ntp_auth.o"
 EXTRA[ntp]="$OUT/sntp.o $OUT/ntp_auth.o $OUT/sha256.o $OUT/sha512.o"
 EXTRA[tether]="$TETHER_OBJS"
 EXTRA[tetherd]="$TETHER_OBJS"
-for prog in ping ipcecho echo evil isolate spin hello init cat ls wc mkdir rm cp grep head pwd tail sort uniq touch mv tee find tr cut seq basename dirname sed sleep uptime diff nc host fetch httpd update random tether tetherd date ntp tz sh; do
+for prog in ping ipcecho echo evil isolate spin hello init cat ls wc mkdir rm cp grep head pwd tail sort uniq touch mv tee find tr cut seq basename dirname sed sleep uptime diff nc host fetch httpd update random tether tetherd date ntp tz gdemo sh; do
   "$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic \
         -Wall -Wextra -Werror -Wframe-larger-than=5000 -I kernel -I user -c "user/$prog.c" -o "$OUT/$prog.o"
   ld.lld -m aarch64elf -nostdlib -z max-page-size=4096 -z common-page-size=4096 -T user/user.ld "$OUT/crt0.o" "$OUT/$prog.o" "$OUT/libc.o" ${=EXTRA[$prog]:-} -o "$OUT/$prog.elf"

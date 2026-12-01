@@ -85,7 +85,7 @@ int main(int argc, char **argv) {
       } check_guards(&s); }
     /* the desktop scene at two sizes: layout invariants, and images for a human to look at */
     { static const char *lines[] = { "Sample page text.", "Second line." };
-      caldera_desktop_content c = { "Strata", lines, 2, "PREVIEW  ARM64", 0 };
+      caldera_desktop_content c = { "Strata", lines, 2, "PREVIEW  ARM64", 0, 0, 0 };
       static const uint32_t sizes[2][2] = { { 640, 400 }, { 1024, 768 } };
       for (int k = 0; k < 2; ++k) {
           caldera_surface s = make(sizes[k][0], sizes[k][1], sizes[k][0] + 8, k);     /* the second size also exercises BGR and a padded stride */

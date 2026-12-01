@@ -65,6 +65,7 @@ static inline int64_t sys_clock_info(caldera_time_info *ti) { return caldera_sys
 static inline int64_t sys_clock_setzone(const void *tzif, uint64_t len) { return caldera_syscall3(CALDERA_SYS_CLOCK, CALDERA_CLOCK_SETZONE, (uint64_t)tzif, len); }
 static inline int64_t sys_clock_leapnote(uint64_t li) { return caldera_syscall3(CALDERA_SYS_CLOCK, CALDERA_CLOCK_LEAPNOTE, li, 0); }
 static inline int64_t sys_clock_zoneat(caldera_zone_query *q) { return caldera_syscall3(CALDERA_SYS_CLOCK, CALDERA_CLOCK_ZONEAT, (uint64_t)q, 0); }
+static inline int64_t sys_window(uint64_t op, uint64_t a1, uint64_t a2, uint64_t a3) { return caldera_syscall5(CALDERA_SYS_WINDOW, op, a1, a2, a3, 0); }
 static inline int64_t sys_clock_set(int64_t unix_us, uint64_t source) { return caldera_syscall3(CALDERA_SYS_CLOCK, CALDERA_CLOCK_SET, (uint64_t)unix_us, source); }
 static inline int64_t sys_getcwd(char *buf, uint64_t size) { return caldera_syscall3(CALDERA_SYS_GETCWD, (uint64_t)buf, size, 0); }
 static inline void print(const char *s) { uint64_t n = 0; while (s[n]) ++n; sys_print(s, n); }

@@ -589,6 +589,10 @@ static INT64 syscall_inner(caldera_process *p, UINT64 nr, const UINT64 a[6], con
         }
         return CALDERA_E_INVAL;
     }
+    case CALDERA_SYS_WINDOW:
+        if (!(p->flags & CALDERA_CAP_GUI)) return CALDERA_E_PERM;
+        if (!ops->window) return CALDERA_E_NOSYS;
+        return ops->window(p, a[0], a[1], a[2], a[3]);
     case CALDERA_SYS_BOOTSLOT: {
         if (!(p->flags & CALDERA_CAP_BOOT)) return CALDERA_E_PERM;
         if (!ops->bootslot) return CALDERA_E_NOSYS;

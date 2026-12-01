@@ -3,6 +3,7 @@
 #include "gfx.h"
 #include "wm.h"
 #include "../input_core.h"
+#include "winsrv.h"
 /* The live desktop: input events (kernel/input_core.h) drive the window manager (wm.c); the scene is drawn by desktop.c. This file is pure logic plus
  * drawing into a caller-supplied surface, so it is host-tested; kernel/arch/aarch64/compositor_task.c owns the devices, the back buffer and the frame loop.
  * What it does: click a window to focus and raise it, drag a title bar to move it, drag the corner to resize it, the close box closes it, dock tiles
@@ -20,9 +21,16 @@ typedef struct {
     char note[COMP_NOTE_MAX];                         /* a one-line description of the last notable event (for the serial log), valid when COMP_NOTE was returned */
     char last_line[COMP_TEXT_MAX]; unsigned lines;    /* the last committed line and how many there have been */
     unsigned events, clicks, drags, resizes;
+    winsrv *srv;                                      /* user programs' windows (optional) */
+    struct { int wm_id; uint32_t cid; } cl[WIN_MAX]; int ncl;
+    uint32_t capture;                                 /* the client window that got the button press: it gets the rest of the drag */
 } caldera_comp;
 void caldera_comp_init(caldera_comp *c, int w, int h);
 void caldera_comp_set_status(caldera_comp *c, const char *s);
+void caldera_comp_set_winsrv(caldera_comp *c, winsrv *s);
+/* Reconcile the window manager with the window server: new client windows appear (cascaded, focused), windows a client closed or whose process went away
+ * disappear, and windows the user closed are closed in the server. Returns 1 if anything changed. Call once per frame. */
+int caldera_comp_sync_clients(caldera_comp *c);
 unsigned caldera_comp_handle(caldera_comp *c, const input_event *e);       /* COMP_* bit mask of what changed */
 /* Draw the windows and the chrome over a surface that already holds the wallpaper. */
 void caldera_comp_render(const caldera_comp *c, const caldera_surface *s);

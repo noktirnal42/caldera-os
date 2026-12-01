@@ -10,6 +10,7 @@
 static uint32_t *region;                                   /* canaries before and after the pixels catch any write outside the surface */
 static caldera_surface surf(void) { caldera_surface s = { region + GUARD, W, H, W, 0 }; return s; }
 static void check_guards(void) { for (int i = 0; i < GUARD; ++i) assert(region[i] == 0xDEADBEEFu && region[GUARD + W * H + i] == 0xDEADBEEFu); }
+static long cal_live; static void *cal_alloc(uint64_t b) { ++cal_live; return calloc(1, (size_t)b); } static void cal_free(void *p, uint64_t b) { (void)b; --cal_live; free(p); }
 static caldera_comp c;
 static input_event ev(int kind, int x, int y, int button, int key, int mods) { input_event e = { kind, x, y, button, 0, key, mods }; return e; }
 static unsigned send(int kind, int x, int y, int button) { input_event e = ev(kind, x, y, button, 0, 0); return caldera_comp_handle(&c, &e); }
@@ -104,7 +105,7 @@ int main(void) {
       wm_move_to(&d.wm, 2, 300, 200); wm_resize_to(&d.wm, 2, 300, 200);
       const wm_window *w = wm_get(&d.wm, 2); int bx = w->x, by = w->y, bw = w->w, bh = w->h;
       caldera_surface s = surf(); caldera_gfx_fill(&s, 0, 0, W, H, 0x808080u);
-      caldera_desktop_content none = { "x", 0, 0, 0, 0 }; caldera_desktop_windows(&s, &d.wm, &none);
+      caldera_desktop_content none = { "x", 0, 0, 0, 0, 0, 0 }; caldera_desktop_windows(&s, &d.wm, &none);
       uint32_t px1; caldera_surface one = { &px1, 1, 1, 1, 0 };
       for (int yy = by - 20; yy < by + bh + 30; ++yy) { for (int xx = bx - 20; xx < bx + bw + 20; ++xx) {
           if (xx >= bx && xx < bx + bw && yy >= by && yy < by + bh) continue;                          /* the body itself is drawn over the shadow */
@@ -124,6 +125,27 @@ int main(void) {
           if (rw > 3 && rh > 3) assert(changed > 0); else assert(rw >= 0 && rh >= 0);
       } }
 
+    /* ---- user programs' windows: they appear, get pointer and key events in body coordinates, draw their own pixels, and close from either side ---- */
+    { static winsrv srv; winsrv_init(&srv, cal_alloc, cal_free); caldera_comp d; caldera_comp_init(&d, W, H); caldera_comp_set_winsrv(&d, &srv);
+      uint32_t cid = winsrv_create(&srv, 42, 200, 120, "CLIENT"); assert(cid && caldera_comp_sync_clients(&d) == 1 && d.wm.count == 4 && !caldera_comp_sync_clients(&d));
+      assert(d.ncl == 1 && !strcmp(wm_get(&d.wm, d.cl[0].wm_id)->title, "CLIENT") && d.wm.focus == d.cl[0].wm_id);
+      const wm_window *w = wm_get(&d.wm, d.cl[0].wm_id); int bx = w->x + 1, by = w->y + d.wm.title_h + 1;
+      input_event ev = { INPUT_EV_POINTER_DOWN, bx + 30, by + 20, 0, 0, 0, 0 }; unsigned f = caldera_comp_handle(&d, &ev); assert((f & COMP_NOTE) && d.capture == cid);
+      win_event o; assert(winsrv_pop_event(&srv, cid, 42, &o) == 1 && o.kind == WIN_EV_POINTER_DOWN && o.x == 30 && o.y == 20 && o.button_or_key == 0);
+      ev.kind = INPUT_EV_POINTER_MOVE; ev.x = bx + 500; ev.y = by - 50; caldera_comp_handle(&d, &ev); assert(winsrv_pop_event(&srv, cid, 42, &o) == 1 && o.kind == WIN_EV_POINTER_MOVE && o.x == 500 && o.y == -50);   /* the drag stays with the client even outside it */
+      ev.kind = INPUT_EV_POINTER_UP; caldera_comp_handle(&d, &ev); assert(winsrv_pop_event(&srv, cid, 42, &o) == 1 && o.kind == WIN_EV_POINTER_UP && !d.capture);
+      { input_event k = { INPUT_EV_KEY, 0, 0, 0, 0, 'q', INPUT_MOD_SHIFT }; assert(caldera_comp_handle(&d, &k) == 0); assert(winsrv_pop_event(&srv, cid, 42, &o) == 1 && o.kind == WIN_EV_KEY && o.button_or_key == 'q' && o.mods == INPUT_MOD_SHIFT); }
+      /* the client's picture is what is drawn in its body */
+      { for (int i = 0; i < 200 * 120; ++i) winsrv_get(&srv, cid, 42)->px[i] = 0xFF0000u; caldera_surface sf = surf(); caldera_gfx_fill(&sf, 0, 0, W, H, 0x808080u); caldera_comp_render(&d, &sf);
+        assert(region[GUARD + (by + 60) * W + bx + 100] == 0xFF0000u && region[GUARD + (by + 119) * W + bx + 199] == 0xFF0000u); check_guards(); }
+      /* a click on its title bar moves the window and sends the client nothing; FIELD gets no typing while the client is focused */
+      { input_event t = { INPUT_EV_POINTER_DOWN, bx + 20, by - 8, 0, 0, 0, 0 }; caldera_comp_handle(&d, &t); assert(winsrv_pop_event(&srv, cid, 42, &o) == 0 && !d.capture); t.kind = INPUT_EV_POINTER_UP; caldera_comp_handle(&d, &t); }
+      /* closing from the title bar closes it in the server too; a client closing its own window removes it from the screen */
+      { const wm_window *w2 = wm_get(&d.wm, d.cl[0].wm_id); input_event cx = { INPUT_EV_POINTER_DOWN, w2->x + w2->w - 12, w2->y + 6, 0, 0, 0, 0 }; wm_zone z; assert(wm_hit(&d.wm, cx.x, cx.y, &z) == w2->id && z == WM_ZONE_CLOSE);
+        caldera_comp_handle(&d, &cx); assert(caldera_comp_sync_clients(&d) == 1 && !winsrv_get(&srv, cid, WIN_ANY_OWNER) && d.wm.count == 3 && d.ncl == 0 && winsrv_pop_event(&srv, cid, 42, &o) == -1); }
+      uint32_t c2 = winsrv_create(&srv, 43, 100, 100, "TWO"); caldera_comp_sync_clients(&d); assert(d.wm.count == 4); winsrv_close(&srv, c2, 43); assert(caldera_comp_sync_clients(&d) == 1 && d.wm.count == 3);
+      uint32_t c3 = winsrv_create(&srv, 44, 100, 100, "THREE"); caldera_comp_sync_clients(&d); assert(winsrv_close_owner(&srv, 44) == 1 && caldera_comp_sync_clients(&d) == 1 && d.wm.count == 3); (void)c3;       /* its process died */
+      for (uint32_t ow = 1; ow < 100; ++ow) winsrv_close_owner(&srv, ow); assert(cal_live == 0); }
     /* ---- fuzz: random input never breaks the window manager or the text buffer, and drawing stays inside the surface ---- */
     srand(11); caldera_comp_init(&c, W, H);
     for (long i = 0; i < 400000; ++i) {

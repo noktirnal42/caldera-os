@@ -1,0 +1,27 @@
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../kernel/gfx/winsrv.h"
+static long live, allocs; static void *al(uint64_t b) { if (allocs < 0) return 0; ++live; return calloc(1, (size_t)b); } static void rel(void *p, uint64_t b) { (void)b; --live; free(p); }
+int main(void) {
+    winsrv s; winsrv_init(&s, al, rel);
+    assert(winsrv_create(&s, 5, 10, 10, "x") == 0 && winsrv_create(&s, 5, 641, 100, "x") == 0 && winsrv_create(&s, 5, 100, 481, "x") == 0 && winsrv_create(&s, 0, 100, 100, "x") == 0 && winsrv_create(&s, WIN_ANY_OWNER, 100, 100, "x") == 0);
+    uint32_t a = winsrv_create(&s, 5, 320, 200, "ONE"), b = winsrv_create(&s, 5, 64, 48, "TWO"); assert(a && b && a != b && live == 2);
+    assert(winsrv_create(&s, 5, 100, 100, "THREE") == 0);                                   /* two per process */
+    assert(s.w[0].px[0] == 0x0E1012u && strcmp(winsrv_get(&s, a, 5)->title, "ONE") == 0);
+    assert(!winsrv_get(&s, a, 6) && winsrv_get(&s, a, WIN_ANY_OWNER) && !winsrv_get(&s, 99, WIN_ANY_OWNER) && !winsrv_get(&s, 0, 5));      /* another process cannot reach it */
+    win_event e = { WIN_EV_KEY, 1, 2, 'x', 0 }, o; assert(winsrv_pop_event(&s, a, 5, &o) == 0 && winsrv_pop_event(&s, a, 6, &o) == -1);
+    for (int i = 0; i < WIN_QUEUE; ++i) { e.button_or_key = i; assert(winsrv_push_event(&s, a, &e) == 1); }
+    assert(winsrv_push_event(&s, a, &e) == 0 && winsrv_get(&s, a, 5)->dropped == 1 && !winsrv_push_event(&s, 77, &e));
+    for (int i = 0; i < WIN_QUEUE; ++i) { assert(winsrv_pop_event(&s, a, 5, &o) == 1 && o.button_or_key == i); }
+    assert(winsrv_pop_event(&s, a, 5, &o) == 0);
+    unsigned g = s.generation; assert(winsrv_close(&s, a, 6) == 0 && winsrv_close(&s, a, 5) == 1 && s.generation != g && live == 1 && winsrv_pop_event(&s, a, 5, &o) == -1);   /* closed: the client learns */
+    uint32_t c = winsrv_create(&s, 7, 100, 100, "C"); assert(c && live == 2); assert(winsrv_close_owner(&s, 5) == 1 && live == 1 && winsrv_close_owner(&s, 5) == 0);
+    allocs = -1; assert(winsrv_create(&s, 8, 100, 100, "D") == 0); allocs = 0;               /* out of memory */
+    for (uint32_t o2 = 20; o2 < 40; ++o2) winsrv_create(&s, o2, 64, 48, "f"); assert(winsrv_create(&s, 99, 64, 48, "g") == 0);        /* a full table */
+    for (uint32_t o2 = 1; o2 < 200; ++o2) winsrv_close_owner(&s, o2); assert(live == 0);
+    srand(3); for (int i = 0; i < 100000; ++i) { uint32_t ow = 1 + rand() % 6; int k = rand() % 4; if (k == 0) winsrv_create(&s, ow, 64 + rand() % 600, 48 + rand() % 400, "r"); else if (k == 1) winsrv_close(&s, 1 + rand() % 40, ow); else if (k == 2) { win_event ev = { 1, 0, 0, 0, 0 }; winsrv_push_event(&s, 1 + rand() % 40, &ev); } else winsrv_pop_event(&s, 1 + rand() % 40, ow, &o); }
+    for (uint32_t o2 = 1; o2 < 10; ++o2) winsrv_close_owner(&s, o2); assert(live == 0);        /* nothing leaked */
+    printf("window server table test passed\n"); return 0;
+}

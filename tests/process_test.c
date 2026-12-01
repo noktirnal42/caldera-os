@@ -51,6 +51,8 @@ static INT64 f_kill(caldera_process *parent, UINT64 pid) { (void)parent; return 
 static UINT64 pclock; static int psleeps, pbreak_after = -1;
 static UINT64 p_now(void) { return pclock; }
 static int p_sleep(UINT64 ms) { pclock += ms; ++psleeps; if (pbreak_after >= 0 && psleeps >= pbreak_after) return 0; return 1; }
+static UINT64 win_args[4]; static int win_calls;
+static INT64 f_window(caldera_process *p, UINT64 op, UINT64 a1, UINT64 a2, UINT64 a3) { (void)p; ++win_calls; win_args[0] = op; win_args[1] = a1; win_args[2] = a2; win_args[3] = a3; return 7; }
 static UINT64 ck_set_arg; static UINT32 ck_set_src; static int ck_calls, ck_reject, ck_leap = -1; static INT64 ck_adjust_arg, ck_adjust_ret; static UINT64 ck_zone_len; static UINT8 ck_zone_head[8], ck_zone_tail[8];
 static INT64 f_clock(UINT32 op, UINT64 arg, void *buf) {
     ++ck_calls;
@@ -71,7 +73,7 @@ static INT64 f_bootslot(caldera_process *p, UINT32 op, void *buf, UINT64 arg) {
 }
 static UINT32 rnd_flags_seen; static int rnd_ret, rnd_calls;
 static int f_getrandom(void *buf, UINT64 len, UINT32 flags) { ++rnd_calls; rnd_flags_seen = flags; if (rnd_ret) return rnd_ret; for (UINT64 i = 0; i < len; ++i) ((UINT8 *)buf)[i] = (UINT8)(0xA0 + i); return 0; }
-static const caldera_sys_ops OPS = { f_console, f_block, f_wake, f_yield, f_exit, f_spawn, &test_vfs, f_wait, f_now, f_sleep, f_kill, 0, f_getrandom, 0, 0 };
+static const caldera_sys_ops OPS = { f_console, f_block, f_wake, f_yield, f_exit, f_spawn, &test_vfs, f_wait, f_now, f_sleep, f_kill, 0, f_getrandom, 0, 0, 0 };
 
 static UINT8 image[4096 * 5];
 static UINT64 make_image(UINT32 text_pages, UINT32 data_pages, UINT32 entry) {
@@ -295,6 +297,12 @@ static void test_syscalls(void) {
         p->flags = saved | CALDERA_CAP_TIME;
         caldera_sys_ops nc = OPS; nc.clock = 0; g[0] = CALDERA_CLOCK_GET; g[1] = ua; assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &nc) == CALDERA_E_NOSYS);
         p->flags = saved;
+    }
+    {   /* WINDOW: needs the GUI right; the arguments reach the window service untouched; no service: E_NOSYS */
+        caldera_sys_ops wo = OPS; wo.window = f_window; UINT64 g[6] = { CALDERA_WIN_PRESENT, 11, 22, 33 }; UINT32 saved = p->flags; int calls = win_calls;
+        p->flags = saved & ~CALDERA_CAP_GUI; assert(caldera_syscall(p, CALDERA_SYS_WINDOW, g, &wo) == CALDERA_E_PERM && win_calls == calls);
+        p->flags = saved | CALDERA_CAP_GUI; assert(caldera_syscall(p, CALDERA_SYS_WINDOW, g, &wo) == 7 && win_args[0] == CALDERA_WIN_PRESENT && win_args[1] == 11 && win_args[2] == 22 && win_args[3] == 33);
+        assert(caldera_syscall(p, CALDERA_SYS_WINDOW, g, (caldera_sys_ops *)&OPS) == CALDERA_E_NOSYS); p->flags = saved;
     }
     {   /* BOOTSLOT: only a process with the boot right may touch the kernel slots; arguments are validated before the kernel acts */
         caldera_sys_ops bo = OPS; bo.bootslot = f_bootslot;

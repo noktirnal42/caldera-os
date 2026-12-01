@@ -157,6 +157,7 @@ void caldera_desktop_windows(const caldera_surface *s, const wm_t *wm, const cal
         const wm_window *ww = &wm->win[wm->order[p]];
         int is_v = ww->title[0] == 'V', is_f = ww->title[0] == 'F', foc = ww->id == wm->focus;
         window(s, ww->x, ww->y, ww->w, ww->h, ww->title, is_v ? ICON_VAULT : is_f ? ICON_FIELD : ICON_CLIMATE, g.sc, foc);
+        if (c && c->client_draw && c->client_draw(c->client_ctx, ww->id, s, ww->x + 1, ww->y + g.tb + 1, ww->w - 2, ww->h - g.tb - 2)) continue;
         if (is_v) draw_vault(s, ww->x, ww->y, ww->w, ww->h, g.sc, g.lh, g.tb);
         else if (is_f) draw_field(s, ww->x, ww->y, ww->w, ww->h, g.sc, g.lh, g.tb, c, foc);
         else draw_climate(s, ww->x, ww->y, ww->w, ww->h, g.sc, g.lh, g.tb);

@@ -42,6 +42,7 @@ enum {
     CALDERA_SYS_SETFG = 37,       /* (slave_fd, pid) the process Ctrl-C on that terminal ends: a child of the caller, or 0 for none. */
     CALDERA_SYS_BOOTSLOT = 38,    /* (op, arg1, arg2) A/B kernel slots on the EFI System Partition; needs CALDERA_CAP_BOOT. op 0 STATUS (arg1: caldera_bootslot_status*), op 1 STAGE (arg1: path of a kernel file, arg2: trial boots 1-9): copy it into the inactive slot and put that slot on trial, op 2 CONFIRM: if this boot is a trial boot, make this kernel the active one. Returns 0/1 or a CALDERA_E_* error (E_NOSYS: no ESP access). */
     CALDERA_SYS_CLOCK = 39,       /* (op, arg) op 0 GET (arg: caldera_clock_info*): the wall clock (UTC, microsecond resolution) and its source; op 1 SET (arg: unix microseconds; the source is CLOCK_NTP or CLOCK_MANUAL, passed in the third argument) needs CALDERA_CAP_TIME. E_INVAL for a time outside 2024-2100. Further ops (see caldera_time_info below): 2 ADJUST (arg: signed microseconds the clock is behind; third: source 2 or 3; needs CALDERA_CAP_TIME): small errors are slewed at up to 500 ppm, errors over 128 ms stepped; returns 1 slewing, 0 stepped. 3 INFO (arg: caldera_time_info*). 4 SETZONE (arg: a TZif file, third: its length; needs CAP_TIME): the time zone used for local time. 5 LEAPNOTE (arg: a leap indicator 0-3 from an AUTHENTICATED time server; needs CAP_TIME). 6 ZONEAT (arg: caldera_zone_query*): the zone rules at any instant. */
+    CALDERA_SYS_WINDOW = 40,      /* (op, a1, a2, a3) windows on the desktop; needs CALDERA_CAP_GUI. op 0 CREATE (a1: width, a2: height, a3: title string): returns a window id; op 1 PRESENT (a1: id, a2: width*height 32-bit 0xRRGGBB pixels): copy the picture in; op 2 EVENT (a1: id, a2: caldera_win_event*): 1 if an event was returned, 0 if none, E_BADHANDLE if the window is gone (closed by the user); op 3 CLOSE (a1: id). */
     CALDERA_SYS_KILL = 33         /* (pid) end a running child of the caller; wait() then reports it as killed. E_NOCHILD if it is not one, E_AGAIN if it is inside the kernel doing work that cannot be abandoned (try again) */
 };
 #define CALDERA_SLEEP_MAX_MS 3600000ull
@@ -83,6 +84,13 @@ typedef struct { int32_t fd; int16_t events, revents; } caldera_pollfd;   /* a n
 #define CALDERA_CAP_NET 4u        /* process flag: may create sockets */
 #define CALDERA_CAP_BOOT 8u       /* process flag: may stage and confirm kernels (BOOTSLOT) */
 #define CALDERA_CAP_TIME 16u      /* process flag: may set the wall clock */
+#define CALDERA_CAP_GUI 32u       /* process flag: may open windows on the desktop */
+#define CALDERA_WIN_CREATE 0u
+#define CALDERA_WIN_PRESENT 1u
+#define CALDERA_WIN_EVENT 2u
+#define CALDERA_WIN_CLOSE 3u
+enum { CALDERA_WINEV_MOVE = 1, CALDERA_WINEV_DOWN = 2, CALDERA_WINEV_UP = 3, CALDERA_WINEV_KEY = 4 };
+typedef struct { uint32_t kind; int32_t x, y, button_or_key; uint32_t mods; } caldera_win_event;   /* x, y relative to the window's picture; key: ASCII or the INPUT_KEY_* codes */
 #define CALDERA_CLOCK_GET 0u
 #define CALDERA_CLOCK_SET 1u
 typedef struct { uint64_t seconds; uint32_t micros, source; } caldera_clock_info;   /* source: 0 never set, 1 RTC, 2 NTP, 3 manual */

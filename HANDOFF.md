@@ -23,6 +23,7 @@ zsh tools/test-arm64-memory.sh           # host suite (23+ passes, sanitizers in
 CALDERA_NET_BOOT_SECONDS=120 zsh tools/test-net.sh   # host echo/HTTP servers + user-level sockets and fetch
 zsh tools/test-httpd.sh                  # host curl against the guest web server
 zsh tools/test-update.sh                 # guest updates itself from a host-served release
+zsh tools/test-gui.sh                    # a user-space program opens a desktop window (needs Pillow)
 zsh tools/test-input.sh                  # live desktop: injected keyboard/tablet/mouse events + screendumps (needs Pillow)
 zsh tools/build.sh                       # the older x86 prototype still builds
 ```

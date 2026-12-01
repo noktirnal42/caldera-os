@@ -100,6 +100,8 @@ typedef struct {
     /* Wall clock: op 0 fills a caldera_clock_info; op 1 sets the time (arg microseconds, buf points to the UINT32 source) and returns 0 or CALDERA_E_INVAL; op 2 adjusts (arg: signed microseconds, buf: the UINT32 source): 1 slewing, 0 stepped, negative refused;
      op 3 fills a caldera_time_info; op 4 sets the time zone from the TZif file in buf (arg: length); op 5 notes a leap indicator (arg 0-3); op 6 fills a caldera_zone_query. 0 callback: E_NOSYS. */
     INT64 (*clock)(UINT32 op, UINT64 arg, void *buf);
+    /* Desktop windows (CALDERA_SYS_WINDOW): the arguments are passed through after the CALDERA_CAP_GUI check; 0 callback: E_NOSYS. */
+    INT64 (*window)(caldera_process *p, UINT64 op, UINT64 a1, UINT64 a2, UINT64 a3);
 } caldera_sys_ops;
 
 /* Run one syscall for `p`. `args` are x0-x5. Returns the value for x0. */

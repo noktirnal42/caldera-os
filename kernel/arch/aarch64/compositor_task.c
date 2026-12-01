@@ -5,6 +5,11 @@
 #include "../../input_core.h"
 #include "../../gfx/compositor.h"
 #include "../../timeutil.h"
+#include "virtio_blk.h"
+#include "fs_test.h"
+#include "process_kernel.h"
+#include "../../fat.h"
+#include "../../gpt.h"
 
 #define VIRT_VIRTIO_BASE 0x0a000000ULL
 #define VIRT_VIRTIO_STRIDE 0x200ULL
@@ -22,6 +27,28 @@ static caldera_comp comp;
 static caldera_surface fb, bg, back;
 static void (*logf)(const char *);
 static UINT64 stat_frames, stat_events;
+
+/* ---- the desktop session: the system disk stays mounted so user programs can be started and open windows ---- */
+static winsrv gui_srv; static int gui_active; static caldera_pmm *gui_pmm;
+winsrv *caldera_gui_winsrv(void) { return gui_active ? &gui_srv : 0; }
+static void *gui_alloc(uint64_t bytes) { UINT64 pages = (bytes + 4095) / 4096; return (void *)(UINTN)caldera_pmm_alloc_contiguous(gui_pmm, pages); }
+static void gui_free(void *p, uint64_t bytes) { caldera_pmm_free_range(gui_pmm, (UINT64)(UINTN)p, (bytes + 4095) / 4096); }
+static caldera_vblk sess_vb; static caldera_blockdev sess_disk, sess_part; static caldera_blockview sess_view; static caldera_fat sess_fs; static caldera_gpt sess_gpt;
+static int sess_rd(void *c, UINT64 s, UINT32 n, void *b) { return caldera_vblk_read(c, s, n, b) == VBLK_OK ? 0 : -1; }
+static int sess_wr(void *c, UINT64 s, UINT32 n, const void *b) { return caldera_vblk_write(c, s, n, b) == VBLK_OK ? 0 : -1; }
+static int mount_session_volume(caldera_pmm *pmm) {
+    for (UINT32 slot = 0; slot < 32; ++slot) {
+        static mmio_t bm; bm.base = (volatile UINT8 *)(UINTN)(VIRT_VIRTIO_BASE + slot * VIRT_VIRTIO_STRIDE);
+        UINT32 id = 0; if (caldera_virtio_probe(&VOPS, &bm, &id, 0) != 1 || id != VIRTIO_ID_BLOCK) continue;
+        if (caldera_vblk_init(&sess_vb, &VOPS, &bm, pmm) != VBLK_OK) continue;
+        if (!caldera_disk_is_gpt(&sess_vb, (UINT8 *)(UINTN)sess_vb.dma + 512)) { caldera_vblk_shutdown(&sess_vb); continue; }
+        sess_disk = (caldera_blockdev){ &sess_vb, sess_rd, sess_vb.read_only ? 0 : sess_wr, sess_vb.capacity };
+        if (caldera_gpt_read(&sess_disk, &sess_gpt) == GPT_OK && sess_gpt.count >= 1 &&
+            caldera_blockdev_window(&sess_part, &sess_view, &sess_disk, sess_gpt.parts[0].first_lba, sess_gpt.parts[0].last_lba - sess_gpt.parts[0].first_lba + 1) && caldera_fat_mount(&sess_fs, &sess_part) == FAT_OK) return 1;
+        caldera_vblk_shutdown(&sess_vb);
+    }
+    return 0;
+}
 
 static void put_num(char *buf, unsigned *i, UINT64 n) { char t[20]; int l = 0; do { t[l++] = (char)('0' + n % 10); n /= 10; } while (n); while (l) buf[(*i)++] = t[--l]; }
 static void log_line(const char *a, const char *b) {
@@ -78,6 +105,11 @@ static void compositor_task(void *unused) {
             if (f & COMP_LINE) { log_line("line: ", comp.last_line); }
         }
         (void)drew_note;
+        if (gui_active) {
+            for (int i = 0; i < WIN_MAX; ++i) if (gui_srv.w[i].used) { caldera_process *op = caldera_process_lookup(gui_srv.w[i].owner); if (!op || op->state != PROC_READY) winsrv_close_owner(&gui_srv, gui_srv.w[i].owner); }
+            if (caldera_comp_sync_clients(&comp)) { flags |= COMP_SCENE; for (int i = 0; i < comp.ncl; ++i) { static unsigned shown; if (comp.ncl > (int)shown) { log_line("window opened: ", wm_get(&comp.wm, comp.cl[i].wm_id)->title); } shown = (unsigned)comp.ncl; } }
+            static unsigned last_gen; if (gui_srv.generation != last_gen) { last_gen = gui_srv.generation; flags |= COMP_SCENE; }
+        }
         UINT64 ticks = caldera_sched_ticks();
         if (ticks - last_status_check >= 50) { last_status_check = ticks; char before[48]; for (unsigned k = 0; k < sizeof before; ++k) before[k] = comp.status[k]; update_status(); for (unsigned k = 0; k < sizeof before; ++k) if (before[k] != comp.status[k]) { flags |= COMP_SCENE; break; } }
         if (flags & COMP_SCENE) { draw_scene(); caldera_comp_cursor_rect(&comp, &cx, &cy, &cw, &ch); }
@@ -119,6 +151,20 @@ int caldera_compositor_run(caldera_pmm *pmm, const CALDERA_HANDOFF *h, void (*lo
     caldera_desktop_wallpaper(&bg);
     draw_scene();
     { char buf[96]; unsigned i = 0; const char *p = "running at "; for (; *p; ++p) buf[i++] = *p; put_num(buf, &i, h->Width); buf[i++] = 'x'; put_num(buf, &i, h->Height); const char *q = ", input devices: "; for (; *q; ++q) buf[i++] = *q; put_num(buf, &i, ndevs); buf[i] = 0; log_line(buf, ""); }
-    if (!caldera_tasks_init() || caldera_task_create(compositor_task, 0) < 0 || !caldera_sched_start(100, 1)) { log_line("could not start the frame task", ""); return 0; }
+    gui_pmm = pmm;
+    if (mount_session_volume(pmm)) {
+        winsrv_init(&gui_srv, gui_alloc, gui_free); caldera_comp_set_winsrv(&comp, &gui_srv); gui_active = 1;
+        caldera_exec_set_volume(&sess_fs, pmm);
+        log_line("desktop session: system disk mounted, programs may open windows", "");
+    }
+    if (!caldera_tasks_init() || caldera_task_create(compositor_task, 0) < 0) { log_line("could not start the frame task", ""); return 0; }
+    if (gui_active) {
+        caldera_fat_info gi;
+        if (caldera_fat_stat(&sess_fs, "/ETC/GUI.ON", &gi) == FAT_OK) {
+            INT64 gp = caldera_exec("/BIN/GDEMO.ELF", 0, CALDERA_CAP_GUI | CALDERA_CAP_DEBUG);
+            log_line(gp > 0 ? "started /BIN/GDEMO.ELF" : "could not start /BIN/GDEMO.ELF", "");
+        }
+    }
+    if (!caldera_sched_start(100, 1)) { log_line("could not start the frame task", ""); return 0; }
     for (;;) caldera_tasks_run(0xFFFFFFFFu);
 }

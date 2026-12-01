@@ -263,7 +263,30 @@ static INT64 ops_clock(UINT32 op, UINT64 arg, void *buf) {
     if (op == CALDERA_CLOCK_ZONEAT) { caldera_zone_query *q = buf; caldera_zone_at(q->unix_seconds, &q->utoff, &q->isdst, q->abbr); return 0; }
     return caldera_wall_set_us((INT64)arg, (int)*(UINT32 *)buf) ? 0 : CALDERA_E_INVAL;
 }
-static caldera_sys_ops OPS = { ops_console, ops_block, ops_wake, ops_yield, ops_exit, ops_spawn, 0, ops_wait, ops_now, ops_sleep, ops_kill, 0, caldera_rng_syscall, ops_bootslot, ops_clock };
+static INT64 ops_window(caldera_process *p, UINT64 op, UINT64 a1, UINT64 a2, UINT64 a3) {
+    winsrv *srv = caldera_gui_winsrv(); if (!srv) return CALDERA_E_NOSYS;
+    if (op == CALDERA_WIN_CREATE) {
+        char title[WIN_TITLE]; UINT32 n = 0;
+        for (; n < WIN_TITLE - 1; ++n) { char ch; if (!caldera_process_copy_in(p, &ch, a3 + n, 1)) return CALDERA_E_FAULT; if (!ch) break; title[n] = ch; }
+        title[n] = 0;
+        if (a1 > WIN_MAX_W || a2 > WIN_MAX_H) return CALDERA_E_INVAL;
+        UINT32 id = winsrv_create(srv, p->pid, (int)a1, (int)a2, title);
+        return id ? (INT64)id : CALDERA_E_NOMEM;
+    }
+    win_client *w = winsrv_get(srv, (UINT32)a1, p->pid);
+    if (!w || a1 > 0xFFFFFFFFull) return CALDERA_E_BADHANDLE;
+    if (op == CALDERA_WIN_PRESENT) { if (!caldera_process_copy_in(p, w->px, a2, (UINT64)w->w * (UINT64)w->h * 4)) return CALDERA_E_FAULT; winsrv_touch(srv); return 0; }
+    if (op == CALDERA_WIN_EVENT) {
+        win_event e; int r = winsrv_pop_event(srv, (UINT32)a1, p->pid, &e);
+        if (r < 0) return CALDERA_E_BADHANDLE;
+        if (r == 0) return 0;
+        caldera_win_event out = { e.kind, e.x, e.y, e.button_or_key, e.mods };
+        return caldera_process_copy_out(p, a2, &out, sizeof out) ? 1 : CALDERA_E_FAULT;
+    }
+    if (op == CALDERA_WIN_CLOSE) return winsrv_close(srv, (UINT32)a1, p->pid) ? 0 : CALDERA_E_BADHANDLE;
+    return CALDERA_E_INVAL;
+}
+static caldera_sys_ops OPS = { ops_console, ops_block, ops_wake, ops_yield, ops_exit, ops_spawn, 0, ops_wait, ops_now, ops_sleep, ops_kill, 0, caldera_rng_syscall, ops_bootslot, ops_clock, ops_window };
 void caldera_exec_set_net(const caldera_net_ops *ops) { OPS.net = ops; }
 
 void caldera_user_init(void) {

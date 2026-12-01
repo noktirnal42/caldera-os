@@ -10,6 +10,8 @@ extern void caldera_enter_user(UINT64 entry, UINT64 user_sp, UINT64 kernel_sp, U
 void caldera_user_init(void);
 /* Create the process's task; it starts at its entry point when the scheduler dispatches it. */
 int caldera_process_spawn(caldera_process *p);
+#include "../../gfx/winsrv.h"
+winsrv *caldera_gui_winsrv(void);                   /* the desktop session's window table (0 when no desktop is running); defined in compositor_task.c */
 /* Terminate a process from outside: stops its task and marks it KILLED. */
 int caldera_process_kill(caldera_process *p);
 /* ---- programs on disk ---- */
