@@ -288,6 +288,7 @@ static int scan_dir(caldera_fat *fs, UINT32 dir_cluster, visit_fn visit, void *c
         f.info.attr = e[11];
         f.info.size = le32(e + 28);
         f.info.first_cluster = le16(e + 26) | (UINT32)le16(e + 20) << 16;
+        f.info.ctime = (UINT16)le16(e + 14); f.info.cdate = (UINT16)le16(e + 16); f.info.wtime = (UINT16)le16(e + 22); f.info.wdate = (UINT16)le16(e + 24);
         if (visit(ctx, &f, &it)) return FAT_OK;
     }
     return err;
@@ -305,7 +306,7 @@ static int lookup_visit(void *c, const found *f, diter *it) {
 }
 
 static int find_in(caldera_fat *fs, UINT32 dir, const char *name, found *out) {
-    lookup_ctx l = { name, {{{0}, 0, 0, 0}, 0, 0, 0, {0}}, 0 };
+    lookup_ctx l; l.name = name; l.hit = 0; { UINT8 *z = (UINT8 *)&l.result; for (UINT64 i = 0; i < sizeof l.result; ++i) z[i] = 0; }
     int r = scan_dir(fs, dir, lookup_visit, &l);
     if (r != FAT_OK) return r;
     if (!l.hit) return FAT_E_NOTFOUND;
@@ -357,7 +358,7 @@ int caldera_fat_stat(caldera_fat *fs, const char *path, caldera_fat_info *info) 
     char tmp[CALDERA_FAT_NAME_MAX + 1];
     if (path[0] == '/' && component(&p, tmp) == 0) {               /* the root directory */
         for (UINT32 i = 0; i < 2; ++i) info->name[i] = i ? 0 : '/';
-        info->size = 0; info->attr = ATTR_DIR; info->first_cluster = fs->root_cluster;
+        info->size = 0; info->attr = ATTR_DIR; info->first_cluster = fs->root_cluster; info->wdate = info->wtime = info->cdate = info->ctime = 0;
         return FAT_OK;
     }
     UINT32 dir;
@@ -840,6 +841,120 @@ int caldera_fat_remove(caldera_fat *fs, const char *path) {
     if (f.info.first_cluster) r = free_chain(fs, f.info.first_cluster);
     int fr = flush_fsinfo(fs);
     return r != FAT_OK ? r : fr;
+}
+
+
+/* ---- time stamps ---- */
+static INT64 days_from_civil(INT64 y, UINT32 m, UINT32 d) {
+    y -= m <= 2;
+    INT64 era = (y >= 0 ? y : y - 399) / 400;
+    UINT32 yoe = (UINT32)(y - era * 400), doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1, doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + (INT64)doe - 719468;
+}
+INT64 caldera_fat_dos_to_unix(UINT16 date, UINT16 time) {
+    if (!date) return 0;
+    UINT32 y = 1980u + (date >> 9), m = (date >> 5) & 15, d = date & 31;
+    if (m < 1 || m > 12 || d < 1) return 0;
+    return days_from_civil(y, m, d) * 86400 + (INT64)(time >> 11) * 3600 + (INT64)((time >> 5) & 63) * 60 + (INT64)(time & 31) * 2;
+}
+void caldera_fat_unix_to_dos(INT64 t, UINT16 *date, UINT16 *time) {
+    if (t < 315532800) t = 315532800;                                   /* 1980-01-01 */
+    if (t > 4354819198LL) t = 4354819198LL;                             /* 2107-12-31 23:59:58 */
+    INT64 days = t / 86400, rem = t % 86400;
+    INT64 z = days + 719468, era = (z >= 0 ? z : z - 146096) / 146097;
+    UINT32 doe = (UINT32)(z - era * 146097), yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    INT64 y = (INT64)yoe + era * 400;
+    UINT32 doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153, d = doy - (153 * mp + 2) / 5 + 1, m = mp < 10 ? mp + 3 : mp - 9;
+    y += m <= 2;
+    *date = (UINT16)(((y - 1980) << 9) | (m << 5) | d);
+    *time = (UINT16)(((rem / 3600) << 11) | (((rem / 60) % 60) << 5) | ((rem % 60) / 2));
+}
+void caldera_fat_set_time(caldera_fat *fs, INT64 t) {
+    if (!fs) return;
+    if (t <= 0) { fs->date = (UINT16)(((2026 - 1980) << 9) | (11 << 5) | 29); fs->time = (UINT16)(12 << 11); return; }
+    caldera_fat_unix_to_dos(t, &fs->date, &fs->time);
+}
+
+/* ---- rename ---- */
+static int is_inside(caldera_fat *fs, UINT32 dir, UINT32 victim) {        /* is `dir` the directory `victim` or below it? (walks ".." to the root) */
+    for (UINT32 depth = 0; depth < 4096; ++depth) {
+        if (dir == victim) return 1;
+        if (dir == fs->root_cluster) return 0;
+        found up;
+        int r = find_in(fs, dir, "..", &up);
+        if (r != FAT_OK) return 1;                                         /* unreadable: refuse rather than risk a loop */
+        dir = up.info.first_cluster ? up.info.first_cluster : fs->root_cluster;
+    }
+    return 1;
+}
+static int free_slots(caldera_fat *fs, UINT32 dir, const found *f) {
+    for (UINT32 k = 0; k < f->slot_count; ++k) {
+        UINT8 e[32];
+        int r = slot_access(fs, dir, f->first_slot + k, e, 0);
+        if (r != FAT_OK) return r;
+        e[0] = 0xE5;
+        r = slot_access(fs, dir, f->first_slot + k, e, 1);
+        if (r != FAT_OK) return r;
+    }
+    return FAT_OK;
+}
+static int set_dotdot(caldera_fat *fs, UINT32 dir_cluster, UINT32 parent) {
+    UINT8 sec[SECTOR];
+    UINT64 sector = cluster_sector(fs, dir_cluster);
+    int r = rd(fs, sector, sec);
+    if (r != FAT_OK) return r;
+    UINT32 target = parent == fs->root_cluster ? 0 : parent;
+    put16(sec + 32 + 20, target >> 16); put16(sec + 32 + 26, target & 0xFFFF);
+    return wr(fs, sector, sec);
+}
+int caldera_fat_rename(caldera_fat *fs, const char *from, const char *to) {
+    if (!fs || !fs->dev || !from || !to) return FAT_E_ARG;
+    if (fs->read_only) return FAT_E_READONLY;
+    UINT32 odir, ndir;
+    char oleaf[CALDERA_FAT_NAME_MAX + 1], nleaf[CALDERA_FAT_NAME_MAX + 1];
+    int r = resolve_parent(fs, from, &odir, oleaf);
+    if (r != FAT_OK) return r;
+    r = resolve_parent(fs, to, &ndir, nleaf);
+    if (r != FAT_OK) return r;
+    if (!valid_long_name(nleaf)) return FAT_E_NAME;
+    found src, dst;
+    r = find_in(fs, odir, oleaf, &src);
+    if (r != FAT_OK) return r;
+    if (src.info.attr & ATTR_RO) return FAT_E_READONLY;
+    if (src.short_name[0] == '.') return FAT_E_ARG;
+    int is_dir = (src.info.attr & ATTR_DIR) != 0;
+    if (is_dir && is_inside(fs, ndir, src.info.first_cluster)) return FAT_E_ARG;
+    r = find_in(fs, ndir, nleaf, &dst);
+    int same = 0;
+    if (r == FAT_OK) {
+        if (ndir == odir && dst.short_slot == src.short_slot) same = 1;     /* the same entry: only a change of letter case is allowed */
+        else return FAT_E_EXISTS;
+    } else if (r != FAT_E_NOTFOUND) return r;
+    UINT8 old[32];
+    r = slot_access(fs, odir, src.short_slot, old, 0);
+    if (r != FAT_OK) return r;
+    if (same) {                                                             /* free the old name first so its short alias can be reused */
+        r = free_slots(fs, odir, &src);
+        if (r != FAT_OK) return r;
+    }
+    r = add_entry(fs, ndir, nleaf, src.info.attr, src.info.first_cluster, src.info.size);
+    if (r != FAT_OK) {
+        if (same) add_entry(fs, odir, oleaf, src.info.attr, src.info.first_cluster, src.info.size);   /* best effort to restore */
+        return r;
+    }
+    found moved;
+    r = find_in(fs, ndir, nleaf, &moved);
+    if (r != FAT_OK) return r;
+    UINT8 e[32];
+    r = slot_access(fs, ndir, moved.short_slot, e, 0);
+    if (r != FAT_OK) return r;
+    for (int i = 13; i < 20; ++i) e[i] = old[i];                            /* creation time and last-access date */
+    for (int i = 22; i < 26; ++i) e[i] = old[i];                            /* last-write time and date */
+    r = slot_access(fs, ndir, moved.short_slot, e, 1);
+    if (r != FAT_OK) return r;
+    if (is_dir && ndir != odir) { r = set_dotdot(fs, src.info.first_cluster, ndir); if (r != FAT_OK) return r; }
+    if (!same) { r = free_slots(fs, odir, &src); if (r != FAT_OK) return r; }
+    return flush_fsinfo(fs);
 }
 
 /* ---- consistency checker ---- */

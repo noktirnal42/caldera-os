@@ -28,11 +28,12 @@ EXTRA[fetch]="$OUT/tlscore.o $OUT/x509core.o $OUT/ecdsa.o $OUT/bignum.o $OUT/x25
 "$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic -Wall -Wextra -Werror -I kernel -I user -c user/gui.c -o "$OUT/guilib.o"
 EXTRA[gdemo]="$OUT/gfxcore.o $OUT/guilib.o"
 EXTRA[date]="$OUT/timeutil.o"
+EXTRA[ls]="$OUT/timeutil.o"
 "$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic -Wall -Wextra -Werror -I kernel -c kernel/ntp_auth.c -o "$OUT/ntp_auth.o"
 EXTRA[ntp]="$OUT/sntp.o $OUT/ntp_auth.o $OUT/sha256.o $OUT/sha512.o"
 EXTRA[tether]="$TETHER_OBJS"
 EXTRA[tetherd]="$TETHER_OBJS"
-for prog in ping ipcecho echo evil isolate spin hello init cat ls wc mkdir rm cp grep head pwd tail sort uniq touch mv tee find tr cut seq basename dirname sed sleep uptime diff nc host fetch httpd update random tether tetherd date ntp tz gdemo ping6 sh; do
+for prog in ping ipcecho echo evil isolate spin hello init cat ls wc mkdir rm cp grep head pwd tail sort uniq touch mv tee find tr cut seq basename dirname sed sleep uptime diff nc host fetch httpd update random tether tetherd date ntp tz gdemo ping6 ps sysinfo sh; do
   "$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic \
         -Wall -Wextra -Werror -Wframe-larger-than=5000 -I kernel -I user -c "user/$prog.c" -o "$OUT/$prog.o"
   ld.lld -m aarch64elf -nostdlib -z max-page-size=4096 -z common-page-size=4096 -T user/user.ld "$OUT/crt0.o" "$OUT/$prog.o" "$OUT/libc.o" ${=EXTRA[$prog]:-} -o "$OUT/$prog.elf"

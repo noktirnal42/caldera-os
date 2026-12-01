@@ -345,6 +345,43 @@ int main(int argc, char **argv) {
                            "four\nfivE\nfour\none\none\nst=2\n"), "sed");
     }
 
+    /* rename, timestamps, ps and sysinfo */
+    {
+        caldera_clock_info now; check(sys_clock_get(&now) == 0, "clock for stamps");
+        int64_t f = sys_open("/RNTEST.TXT", CALDERA_O_RDWR | CALDERA_O_CREAT | CALDERA_O_TRUNC); check(f >= 0, "rename test file");
+        write_all((int)f, "hello", 5);
+        caldera_user_stat st; check(sys_stat("/RNTEST.TXT", &st) == 0 && st.size == 5, "stat before rename");
+        int64_t t = (int64_t)now.seconds;
+        check(st.mtime >= t - 10 && st.mtime <= t + 10 && st.ctime >= t - 10 && st.ctime <= t + 10, "a new file is stamped with the wall clock (UTC)");
+        check(sys_mkdir("/RNDIR") == 0, "mkdir RNDIR");
+        check(sys_rename("/RNTEST.TXT", "/RNDIR/a much longer name.txt", 0) == 0, "rename into a directory with a long name");
+        check(sys_stat("/RNTEST.TXT", &st) < 0, "old name gone");
+        caldera_user_stat st2; check(sys_stat("/RNDIR/a much longer name.txt", &st2) == 0 && st2.size == 5, "same size after the move");
+        write_all((int)f, "!", 1);                                                  /* the open descriptor follows the file */
+        sys_lseek((int)f, 0, CALDERA_SEEK_SET);
+        char b[16]; int64_t n = sys_read((int)f, b, sizeof b); check(n == 6 && !memcmp(b, "hello!", 6), "descriptor still reads and writes the moved file");
+        sys_close((int)f);
+        int64_t g = sys_open("/RNOTHER.TXT", CALDERA_O_WRONLY | CALDERA_O_CREAT | CALDERA_O_TRUNC); sys_close((int)g);
+        check(sys_rename("/RNOTHER.TXT", "/RNDIR/a much longer name.txt", 0) == CALDERA_E_EXIST, "rename onto an existing file is refused");
+        check(sys_rename("/RNOTHER.TXT", "/RNDIR/a much longer name.txt", CALDERA_RENAME_REPLACE) == 0, "rename with the replace flag");
+        check(sys_stat("/RNDIR/a much longer name.txt", &st2) == 0 && st2.size == 0, "the replacing file won");
+        check(sys_rename("/RNDIR", "/RNDIR/inside", 0) < 0, "a directory cannot move into itself");
+        check(sys_rename("/NOPE", "/NOPE2", 0) == CALDERA_E_NOENT, "rename of a missing file");
+        check(sys_unlink("/RNDIR/a much longer name.txt") == 0 && sys_unlink("/RNDIR") == 0, "remove the rename test files");
+        int q[2]; sys_pipe(q);
+        const char *prog = "echo data > MVA.TXT\nmv MVA.TXT MVB.TXT\ncat MVB.TXT\ncat MVA.TXT\necho st=$?\nmkdir MVD\nmv MVB.TXT MVD\nls MVD\nmv MVD MVE\nls MVE\n"
+                           "ls -l MVE | cut -d ' ' -f 1\nrm MVE/MVB.TXT MVE\nps | grep -c SH.ELF\nsysinfo | head -n 1\n";
+        write_all(q[1], prog, strlen(prog)); sys_close(q[1]);
+        char *sh_r[] = { "sh", 0 };
+        spawn_caps = CALDERA_CAP_SPAWN;
+        run_capture("/BIN/SH.ELF", sh_r, q[0], out, sizeof out, &status); sys_close(q[0]);
+        spawn_caps = 0;
+        check(!strcmp(out, "data\nst=1\nMVB.TXT\nMVB.TXT\n-\n1\nabi 2 (syscalls up to 47)\n"), "mv, ls -l, ps and sysinfo through the shell");
+        caldera_sysinfo si; check(sys_sysinfo(&si) == 0 && si.abi_version == CALDERA_ABI_VERSION && si.mem_total > 1000000 && si.mem_free < si.mem_total && si.procs_used >= 1 && si.uptime_ms > 0, "sysinfo");
+        caldera_procinfo pi; int found = 0; for (uint64_t i = 0; sys_procinfo(i, &pi) == 1 && i < 64; ++i) if (!strcmp(pi.name, "INIT.ELF") || !strcmp(pi.name, "init.elf") || pi.pid == (uint32_t)sys_getpid()) { found = 1; check(pi.state == 1 && pi.mem_bytes > 0, "procinfo of init"); }
+        check(found, "init is in the process list");
+    }
+
     /* time and sleep: the clock never goes backwards and sleep really waits (checked with generous bounds: the host may be busy) */
     {
         int64_t t0 = sys_time(); check(t0 >= 0, "time syscall");

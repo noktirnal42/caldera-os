@@ -28,6 +28,13 @@ static int fs_remove(void *c, const char *p) { (void)c; node *n = find(p); if (!
 static int fs_readdir(void *c, const char *d, UINT32 idx, caldera_vfs_dirent *o) { (void)c; UINT32 k = 0;
     for (int i = 0; i < 32; ++i) if (fsn[i].used) { char pb[CALDERA_PATH_MAX]; if (!strcmp(parent_of(fsn[i].path, pb), d)) { if (k++ == idx) { strcpy(o->name, strrchr(fsn[i].path, '/') + 1); o->size = fsn[i].size; o->is_dir = fsn[i].is_dir; return 1; } } }
     return 0; }
+static int fs_rename(void *c, const char *from, const char *to) { (void)c;
+    node *n = find(from); if (!n) return CALDERA_E_NOENT; if (find(to)) return CALDERA_E_EXIST;
+    char pb[CALDERA_PATH_MAX]; parent_of(to, pb); if (strcmp(pb, "/") && !(find(pb) && find(pb)->is_dir)) return CALDERA_E_NOENT;
+    size_t fl = strlen(from);
+    for (int i = 0; i < 32; ++i) if (fsn[i].used && !strncmp(fsn[i].path, from, fl) && (fsn[i].path[fl] == 0 || fsn[i].path[fl] == '/')) {   /* the object and everything below it */
+        char np[CALDERA_PATH_MAX]; snprintf(np, sizeof np, "%s%s", to, fsn[i].path + fl); strcpy(fsn[i].path, np); }
+    return 0; }
 
 static char console[4096]; static UINT32 console_len;
 static void con(void *c, const char *t, UINT32 n) { (void)c; memcpy(console + console_len, t, n); console_len += n; }
@@ -37,7 +44,7 @@ static void wk(void *c, const void *key) { (void)c; if (woken_n < 64) woken[woke
 static caldera_vfs vfs;
 static void fresh(void) {
     for (int i = 0; i < 32; ++i) { fsn[i].used = 0; fsn[i].size = 0; }
-    caldera_vfs_ops ops = { 0, fs_stat, fs_read, fs_write, fs_create, fs_mkdir, fs_remove, fs_readdir };
+    caldera_vfs_ops ops = { 0, fs_stat, fs_read, fs_write, fs_create, fs_mkdir, fs_remove, fs_readdir, fs_rename };
     caldera_vfs_init(&vfs, &ops, con, wk, 0);
     console_len = 0; woken_n = 0;
 }
@@ -379,10 +386,77 @@ static void test_pty(void) {
     assert(caldera_vfs_objects_in_use(&vfs) == 0);
 }
 
+static void test_rename(void) {
+    fresh();
+    caldera_fdtable t; caldera_fdtable_init(&t);
+    char b[16];
+    int f = caldera_vfs_open(&vfs, &t, "/a.txt", CALDERA_O_RDWR | CALDERA_O_CREAT); assert(f >= 0 && wr(&t, f, "hello", 5) == 5);
+    assert(caldera_vfs_mkdir(&vfs, "/d") == 0 && caldera_vfs_mkdir(&vfs, "/d/sub") == 0);
+    /* plain rename: the old name is gone, an open descriptor follows the file and still writes and reads it */
+    { int pp[2]; caldera_fdtable t3; caldera_fdtable_init(&t3); assert(caldera_vfs_make_pipe(&vfs, &t3, pp) == 0); caldera_vfs_stat ps; memset(&ps, 0xAA, sizeof ps); assert(caldera_vfs_fstat(&vfs, &t3, pp[0], &ps) == 0 && ps.mtime == 0 && ps.ctime == 0); caldera_fdtable_close_all(&vfs, &t3); }
+    assert(caldera_vfs_rename(&vfs, "/a.txt", "/b.txt", 0) == 0);
+    caldera_vfs_stat st; assert(caldera_vfs_stat_path(&vfs, "/a.txt", &st) == CALDERA_E_NOENT && caldera_vfs_stat_path(&vfs, "/b.txt", &st) == 0 && st.size == 5);
+    assert(wr(&t, f, "!", 1) == 1 && caldera_vfs_lseek(&vfs, &t, f, 0, CALDERA_SEEK_SET) == 0 && rd(&t, f, b, 16) == 6 && !memcmp(b, "hello!", 6));
+    /* refusals: exists (also with the replace flag when a directory is involved), missing source, root, bad flags, bad paths */
+    int g = caldera_vfs_open(&vfs, &t, "/c.txt", CALDERA_O_RDWR | CALDERA_O_CREAT); assert(g >= 0 && wr(&t, g, "ccc", 3) == 3);
+    assert(caldera_vfs_rename(&vfs, "/b.txt", "/c.txt", 0) == CALDERA_E_EXIST);
+    assert(caldera_vfs_rename(&vfs, "/b.txt", "/d", CALDERA_RENAME_REPLACE) == CALDERA_E_EXIST);               /* a file does not replace a directory */
+    assert(caldera_vfs_rename(&vfs, "/d", "/b.txt", CALDERA_RENAME_REPLACE) == CALDERA_E_EXIST);               /* nor a directory a file */
+    assert(caldera_vfs_rename(&vfs, "/nope", "/x", 0) == CALDERA_E_NOENT);
+    assert(caldera_vfs_rename(&vfs, "/", "/x", 0) == CALDERA_E_INVAL && caldera_vfs_rename(&vfs, "/b.txt", "/", 0) == CALDERA_E_INVAL);
+    assert(caldera_vfs_rename(&vfs, "/b.txt", "/x", 2) == CALDERA_E_INVAL && caldera_vfs_rename(&vfs, "b.txt", "/x", 0) == CALDERA_E_INVAL && caldera_vfs_rename(&vfs, "/b.txt", 0, 0) == CALDERA_E_INVAL);
+    assert(caldera_vfs_rename(&vfs, "/b.txt", "/missingdir/x", 0) == CALDERA_E_NOENT);
+    assert(caldera_vfs_rename(&vfs, "/b.txt", "/b.txt", 0) == 0);                                              /* the same path is a no-op */
+    assert(caldera_vfs_rename(&vfs, "/d", "/d/sub/inner", 0) == CALDERA_E_INVAL && caldera_vfs_rename(&vfs, "/d", "/d/inner", 0) == CALDERA_E_INVAL);   /* not below itself */
+    assert(caldera_vfs_rename(&vfs, "/d", "/dd", 0) == 0 && caldera_vfs_rename(&vfs, "/dd", "/d", 0) == 0);        /* but "/d" and "/dd" are different names */
+    /* replace: the old target is removed, descriptors on the replaced file keep their (now unnamed) object, the source follows its new name */
+    assert(caldera_vfs_rename(&vfs, "/b.txt", "/c.txt", CALDERA_RENAME_REPLACE) == 0);
+    assert(caldera_vfs_stat_path(&vfs, "/b.txt", &st) == CALDERA_E_NOENT && caldera_vfs_stat_path(&vfs, "/c.txt", &st) == 0 && st.size == 6);
+    assert(wr(&t, f, "?", 1) == 1);                                                                           /* f now names /c.txt */
+    assert(caldera_vfs_lseek(&vfs, &t, f, 0, CALDERA_SEEK_SET) == 0 && rd(&t, f, b, 16) == 7 && !memcmp(b, "hello!?", 7));
+    /* a directory: open descriptors on files below it follow, listing still works through the moved directory */
+    int h = caldera_vfs_open(&vfs, &t, "/d/sub/deep.txt", CALDERA_O_RDWR | CALDERA_O_CREAT); assert(h >= 0 && wr(&t, h, "deep", 4) == 4);
+    int dd = caldera_vfs_open(&vfs, &t, "/d", CALDERA_O_RDONLY | CALDERA_O_DIRECTORY); assert(dd >= 0);
+    assert(caldera_vfs_mkdir(&vfs, "/e") == 0 && caldera_vfs_rename(&vfs, "/d", "/e/moved", 0) == 0);
+    assert(caldera_vfs_stat_path(&vfs, "/d", &st) == CALDERA_E_NOENT && caldera_vfs_stat_path(&vfs, "/e/moved/sub/deep.txt", &st) == 0 && st.size == 4);
+    assert(wr(&t, h, "er", 2) == 2 && caldera_vfs_lseek(&vfs, &t, h, 0, CALDERA_SEEK_SET) == 0 && rd(&t, h, b, 16) == 6 && !memcmp(b, "deeper", 6));
+    caldera_vfs_dirent de; assert(caldera_vfs_readdir(&vfs, &t, dd, &de) == 1 && !strcmp(de.name, "sub"));
+    /* a name that no longer fits a path cannot be followed: later use of the descriptor fails instead of touching another file */
+    { char longp[CALDERA_PATH_MAX]; memset(longp, 'q', sizeof longp); longp[0] = '/'; longp[1] = 'e'; longp[2] = '/';
+      int s2 = caldera_vfs_open(&vfs, &t, "/e/moved/sub/deep.txt", CALDERA_O_RDWR); assert(s2 >= 0);
+      char target[CALDERA_PATH_MAX]; strcpy(target, "/z"); memset(target + 2, 'z', CALDERA_PATH_MAX - 4); target[CALDERA_PATH_MAX - 2] = 0;      /* 126 chars: fits as a name for /e/moved */
+      assert(caldera_vfs_rename(&vfs, "/e/moved", target, 0) == 0);                                       /* the directory moves; "/zzz.../sub/deep.txt" is too long for an object path */
+      assert(rd(&t, s2, b, 4) < 0);
+      assert(rd(&t, h, b, 4) < 0); (void)longp;
+      /* the stale name must not capture a different file that is created there later */
+      assert(caldera_vfs_mkdir(&vfs, "/e/moved") == 0 && caldera_vfs_mkdir(&vfs, "/e/moved/sub") == 0);
+      int imp = caldera_vfs_open(&vfs, &t, "/e/moved/sub/deep.txt", CALDERA_O_RDWR | CALDERA_O_CREAT); assert(imp >= 0 && wr(&t, imp, "other", 5) == 5);
+      assert(rd(&t, s2, b, 4) < 0 && rd(&t, h, b, 4) < 0); }
+    /* the longest path that still fits: 127 characters are followed, 128 are not */
+    for (int len = 126; len <= 128; ++len) {
+        fresh(); caldera_fdtable_init(&t);
+        assert(caldera_vfs_mkdir(&vfs, "/e") == 0 && caldera_vfs_mkdir(&vfs, "/e/m") == 0);
+        int x = caldera_vfs_open(&vfs, &t, "/e/m/f.txt", CALDERA_O_RDWR | CALDERA_O_CREAT); assert(x >= 0 && wr(&t, x, "data", 4) == 4);
+        char target[CALDERA_PATH_MAX + 4]; memset(target, 'z', sizeof target); target[0] = '/';
+        int tl = len - 6;                                             /* "/m/f.txt" is 6 characters longer than "/m" */
+        target[tl] = 0;
+        int rr = caldera_vfs_rename(&vfs, "/e/m", target, 0);
+        if (rr != 0) continue;                                        /* the filesystem refused the long name: nothing to check */
+        int fits = (int)strlen(target) + 6 + 1 <= (int)CALDERA_PATH_MAX;
+        assert(caldera_vfs_lseek(&vfs, &t, x, 0, CALDERA_SEEK_SET) == 0 || !fits);
+        assert((rd(&t, x, b, 4) == 4) == fits);
+    }
+    /* a filesystem without rename */
+    { fresh(); caldera_vfs_ops ops = { 0, fs_stat, fs_read, fs_write, fs_create, fs_mkdir, fs_remove, fs_readdir, 0 }; caldera_vfs_init(&vfs, &ops, con, wk, 0);
+      caldera_fdtable t2; caldera_fdtable_init(&t2); int x = caldera_vfs_open(&vfs, &t2, "/x", CALDERA_O_RDWR | CALDERA_O_CREAT); assert(x >= 0);
+      assert(caldera_vfs_rename(&vfs, "/x", "/y", 0) == CALDERA_E_NOSYS); }
+}
+
 int main(void) {
     test_std_and_open();
     test_files();
     test_dirs();
+    test_rename();
     test_pipes();
     test_poll();
     test_pty();

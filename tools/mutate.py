@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Mutation checking: apply each (file, old, new) mutation from a JSON spec, build and run the named host test, and report whether the test caught it (non-zero exit) or the
 mutant SURVIVED. Files are restored byte-identical afterwards. usage (from the repo root): python3 -I tools/mutate.py tools/mutations/NAME.json
-Spec: {"srcs": [...], "flags": [...], "exe": "build/tests/x", "args": [...], "muts": [[file, old, new], ...]}. A survivor means a missing assertion or an equivalent mutant (document which).
+Spec: {"srcs": [...], "flags": [...], "exe": "build/tests/x", "args": [...], "muts": [[file, old, new], ...], optional "pre": a shell command run before each execution}. A survivor means a missing assertion or an equivalent mutant (document which).
 The specs here are the ones used while building each module; they assume the module's host test builds as listed in tools/test-arm64-memory.sh."""
 import subprocess, shutil, os, sys, json
 SAN = "-fsanitize=address,undefined -fno-sanitize-recover=all -g -O1".split()
@@ -15,6 +15,7 @@ for f, old, new in spec["muts"]:
         r = subprocess.run(['clang','-std=c11','-Wall','-Wextra',*SAN,*spec["srcs"],'-o',spec["exe"]] + spec.get("flags", []), capture_output=True, text=True)
         if r.returncode: res = 'COMPILE-ERROR ' + r.stderr[:300]
         else:
+            if spec.get("pre"): subprocess.run(spec["pre"], shell=True, check=True)       # e.g. restore a pristine disk image the test writes to
             r = subprocess.run([spec["exe"], *spec["args"]], capture_output=True, text=True, timeout=900); res = 'caught' if r.returncode else 'SURVIVED'
     finally:
         shutil.copy(f + '.orig', f); os.remove(f + '.orig')

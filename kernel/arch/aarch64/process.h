@@ -19,6 +19,7 @@ typedef struct { UINT64 base, pages; } caldera_proc_block;
 typedef struct caldera_process {
     UINT32 pid;
     UINT32 parent_pid;             /* 0 for programs started by the kernel */
+    char name[CALDERA_PROC_NAME];  /* program file name without directory, for process listings */
     volatile caldera_proc_state state;
     UINT32 flags;                  /* CALDERA_CAP_* */
     INT64 exit_code;
@@ -112,6 +113,10 @@ typedef struct {
     INT64 (*clock)(UINT32 op, UINT64 arg, void *buf);
     /* Desktop windows (CALDERA_SYS_WINDOW): the arguments are passed through after the CALDERA_CAP_GUI check; 0 callback: E_NOSYS. */
     INT64 (*window)(caldera_process *p, UINT64 op, UINT64 a1, UINT64 a2, UINT64 a3);
+    /* System and process information for CALDERA_SYS_SYSINFO. sysinfo fills everything except abi_version and syscall_max (the syscall layer sets those). procinfo fills
+     * entry `index` among the processes that exist (any state) and returns 1, or 0 past the end. 0 callbacks: E_NOSYS. */
+    void (*sysinfo)(caldera_sysinfo *out);
+    int (*procinfo)(UINT32 index, caldera_procinfo *out);
 } caldera_sys_ops;
 
 /* Run one syscall for `p`. `args` are x0-x5. Returns the value for x0. */

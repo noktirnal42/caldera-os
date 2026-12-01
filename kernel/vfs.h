@@ -18,11 +18,13 @@
 typedef struct {
     UINT64 size;
     int is_dir;
+    INT64 mtime, ctime;                  /* seconds since 1970 UTC, 0 if unknown */
 } caldera_vfs_stat;
 typedef struct {
     char name[256];
     UINT32 size;
     int is_dir;
+    INT64 mtime;
 } caldera_vfs_dirent;
 
 /* The backing filesystem. Every call returns 0 or a CALDERA_E_* error (negative). `readdir` returns 1 with *out filled for the
@@ -36,6 +38,7 @@ typedef struct {
     int (*mkdir)(void *ctx, const char *path);
     int (*remove)(void *ctx, const char *path);
     int (*readdir)(void *ctx, const char *dir, UINT32 index, caldera_vfs_dirent *out);
+    int (*rename)(void *ctx, const char *from, const char *to);       /* 0 or CALDERA_E_*; `to` does not exist (the VFS removes a replaced file first); 0 callback: E_NOSYS */
 } caldera_vfs_ops;
 
 typedef enum { VFS_FREE = 0, VFS_CONSOLE, VFS_FILE, VFS_DIR, VFS_PIPE_READ, VFS_PIPE_WRITE, VFS_SOCKET, VFS_PTY_MASTER, VFS_PTY_SLAVE } caldera_vfs_kind;
@@ -114,6 +117,8 @@ int caldera_vfs_stat_path(caldera_vfs *v, const char *path, caldera_vfs_stat *st
 int caldera_vfs_readdir(caldera_vfs *v, caldera_fdtable *t, int fd, caldera_vfs_dirent *out);
 int caldera_vfs_mkdir(caldera_vfs *v, const char *path);
 int caldera_vfs_unlink(caldera_vfs *v, const char *path);
+/* Move or rename. Descriptors that are open on the object (or, for a directory, below it) follow it. flags: CALDERA_RENAME_REPLACE. */
+int caldera_vfs_rename(caldera_vfs *v, const char *from, const char *to, UINT32 flags);
 int caldera_vfs_make_pipe(caldera_vfs *v, caldera_fdtable *t, int fds[2]);
 int caldera_vfs_dup2(caldera_vfs *v, caldera_fdtable *t, int old_fd, int new_fd);   /* returns new_fd */
 UINT32 caldera_vfs_objects_in_use(const caldera_vfs *v);

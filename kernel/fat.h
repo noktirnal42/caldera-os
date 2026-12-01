@@ -16,6 +16,8 @@ typedef struct {
     UINT32 size;
     UINT8 attr;
     UINT32 first_cluster;
+    UINT16 cdate, ctime;                   /* creation stamp (birth time), same encoding */
+    UINT16 wdate, wtime;                   /* last-write stamp, FAT encoding (0 if none); see caldera_fat_dos_to_unix */
 } caldera_fat_info;
 
 typedef struct caldera_fat {
@@ -46,6 +48,16 @@ int caldera_fat_write_file(caldera_fat *fs, const char *path, const void *data, 
 int caldera_fat_write_at(caldera_fat *fs, const char *path, UINT64 offset, const void *data, UINT32 length, UINT32 *written);
 int caldera_fat_mkdir(caldera_fat *fs, const char *path);
 int caldera_fat_remove(caldera_fat *fs, const char *path);   /* a file or an empty directory */
+/* Move or rename a file or directory (the volume is one filesystem, so it is always within it). `to` must not exist (FAT_E_EXISTS) except
+ * that changing only the letter case of the same entry is allowed; moving a directory into itself or below itself is refused (FAT_E_ARG).
+ * Order of writes: the new entry is added first and the old slots are freed last, so a power cut leaves the object reachable under both
+ * names (caldera_fat_check reports the doubly-referenced chain) and never loses it. Last-write and creation stamps are kept. */
+int caldera_fat_rename(caldera_fat *fs, const char *from, const char *to);
+/* Stamp for files this driver writes from now on: seconds since 1970 (UTC; FAT keeps no zone, so the volume reads as UTC). 2-second resolution,
+ * clamped to 1980-01-01 .. 2107-12-31. `unix_seconds` <= 0 selects the built-in default stamp. */
+void caldera_fat_set_time(caldera_fat *fs, INT64 unix_seconds);
+INT64 caldera_fat_dos_to_unix(UINT16 date, UINT16 time);    /* 0 when date is 0 (no stamp) */
+void caldera_fat_unix_to_dos(INT64 unix_seconds, UINT16 *date, UINT16 *time);
 /* Walk the whole tree and the FAT: cluster chains match sizes, no cluster is used twice or leaked, the FAT copies agree. */
 int caldera_fat_check(caldera_fat *fs, UINT8 *scratch, UINT64 scratch_bytes, caldera_fat_report *report);
 #endif

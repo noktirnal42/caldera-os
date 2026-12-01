@@ -52,6 +52,9 @@ static inline int64_t sys_recvfrom(int fd, void *buf, uint64_t cap, caldera_sock
 static inline int64_t sys_socktimeout(int fd, uint64_t ms) { return caldera_syscall3(CALDERA_SYS_SOCKTIMEOUT, (uint64_t)fd, ms, 0); }
 static inline int64_t sys_listen(int fd, uint64_t port) { return caldera_syscall3(CALDERA_SYS_LISTEN, (uint64_t)fd, port, 0); }
 static inline int64_t sys_accept(int fd) { return caldera_syscall3(CALDERA_SYS_ACCEPT, (uint64_t)fd, 0, 0); }
+static inline int64_t sys_rename(const char *from, const char *to, uint64_t flags) { return caldera_syscall3(CALDERA_SYS_RENAME, (uint64_t)from, (uint64_t)to, flags); }
+static inline int64_t sys_sysinfo(caldera_sysinfo *si) { return caldera_syscall3(CALDERA_SYS_SYSINFO, CALDERA_SYSINFO_INFO, 0, (uint64_t)si); }
+static inline int64_t sys_procinfo(uint64_t index, caldera_procinfo *pi) { return caldera_syscall3(CALDERA_SYS_SYSINFO, CALDERA_SYSINFO_PROC, index, (uint64_t)pi); }   /* 1 filled, 0 past the end */
 static inline int64_t sys_kill(uint64_t pid) { return caldera_syscall3(CALDERA_SYS_KILL, pid, 0, 0); }
 static inline int64_t sys_getrandom(void *buf, uint64_t len, uint64_t flags) { return caldera_syscall3(CALDERA_SYS_GETRANDOM, (uint64_t)buf, len, flags); }
 static inline int64_t sys_poll(caldera_pollfd *fds, uint64_t n, int64_t timeout_ms) { return caldera_syscall3(CALDERA_SYS_POLL, (uint64_t)fds, n, (uint64_t)timeout_ms); }

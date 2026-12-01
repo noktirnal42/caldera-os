@@ -1,4 +1,5 @@
 #include "libc.h"
+#include "timeutil.h"
 int main(int argc, char **argv) {
     int longfmt = 0, first = 1;
     if (argc > 1 && !strcmp(argv[1], "-l")) { longfmt = 1; first = 2; }
@@ -10,7 +11,7 @@ int main(int argc, char **argv) {
     caldera_user_dirent e;
     int64_t r;
     while ((r = sys_readdir(fd, &e)) == 1) {
-        if (longfmt) printf("%c %8u %s%s\n", e.is_dir ? 'd' : '-', e.size, e.name, e.is_dir ? "/" : "");
+        if (longfmt) { char when[20]; if (e.mtime) caldera_format_iso(e.mtime, when); else { memcpy(when, "                   ", 20); } printf("%c %8u %s %s%s\n", e.is_dir ? 'd' : '-', e.size, when, e.name, e.is_dir ? "/" : ""); }
         else printf("%s%s\n", e.name, e.is_dir ? "/" : "");
     }
     sys_close(fd);

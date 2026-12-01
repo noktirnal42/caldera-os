@@ -175,6 +175,138 @@ static void test_write(void) {
     (void)free0;
 }
 
+
+/* ---- rename and time stamps ---- */
+#include <time.h>
+static void forget(const char *path) { strcpy(deleted[deleted_n++], path + 1); for (int k = 0; k < written_n; ++k) if (!strcmp(written[k].path, path + 1)) written[k].size = 0xFFFFFFFFu; }
+static void mv(const char *from, const char *to, UINT32 size, UINT64 seed) {
+    int r = caldera_fat_rename(&fs, from, to);
+    if (r != FAT_OK) { printf("rename %s -> %s = %d\n", from, to, r); abort(); }
+    forget(from);
+    if (size != 0xFFFFFFFFu) { record(to, size, seed); expect_file(to, size, seed); }
+    check_clean();
+}
+static void test_time(void) {
+    /* the conversions against libc's timegm over the whole FAT range, including leap days, century years and the clamps */
+    UINT64 x = 0x9E3779B97F4A7C15ull;
+    for (int i = 0; i < 20000; ++i) {
+        x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+        INT64 t = 315532800 + (INT64)(x % (4354819198ull - 315532800ull));
+        if (i < 6) { static const INT64 edge[] = { 315532800, 951782400 /* 2000-02-29 */, 4078339200LL /* 2099-02-28? */, 4354819198LL, 1709164800 /* 2024-02-29 */, 4107542400LL }; t = edge[i]; }
+        UINT16 d, tm; caldera_fat_unix_to_dos(t, &d, &tm);
+        time_t tt = (time_t)t; struct tm g; gmtime_r(&tt, &g);
+        assert((d >> 9) + 1980 == (UINT32)g.tm_year + 1900 && ((d >> 5) & 15) == (UINT32)g.tm_mon + 1 && (d & 31) == (UINT32)g.tm_mday);
+        assert((tm >> 11) == (UINT32)g.tm_hour && ((tm >> 5) & 63) == (UINT32)g.tm_min && (tm & 31) == (UINT32)g.tm_sec / 2);
+        assert(caldera_fat_dos_to_unix(d, tm) == (t & ~1LL));
+    }
+    UINT16 d, tm;
+    caldera_fat_unix_to_dos(-5, &d, &tm); assert(caldera_fat_dos_to_unix(d, tm) == 315532800);                  /* clamped up */
+    caldera_fat_unix_to_dos(9999999999LL, &d, &tm); assert(caldera_fat_dos_to_unix(d, tm) == 4354819198LL);      /* clamped down */
+    assert(caldera_fat_dos_to_unix(0, 0) == 0 && caldera_fat_dos_to_unix(((2020 - 1980) << 9) | (13 << 5) | 1, 0) == 0 && caldera_fat_dos_to_unix(((2020 - 1980) << 9) | (1 << 5), 0) == 0);
+    /* files this driver writes carry the stamp that was set, and a later write moves it */
+    caldera_fat_info info;
+    caldera_fat_set_time(&fs, 1700000001);                                         /* 2023-11-14 22:13:21 */
+    put("/stamp.txt", 10, 700);
+    assert(caldera_fat_stat(&fs, "/stamp.txt", &info) == FAT_OK && caldera_fat_dos_to_unix(info.wdate, info.wtime) == 1700000000);
+    caldera_fat_set_time(&fs, 1800000000);
+    put("/stamp.txt", 11, 701);
+    assert(caldera_fat_stat(&fs, "/stamp.txt", &info) == FAT_OK && caldera_fat_dos_to_unix(info.wdate, info.wtime) == 1800000000);
+    assert(caldera_fat_mkdir(&fs, "/stampdir") == FAT_OK && caldera_fat_stat(&fs, "/stampdir", &info) == FAT_OK && caldera_fat_dos_to_unix(info.wdate, info.wtime) == 1800000000);
+    caldera_fat_set_time(&fs, 0);                                                  /* back to the built-in stamp */
+    assert(fs.date == (UINT16)(((2026 - 1980) << 9) | (11 << 5) | 29) && fs.time == (UINT16)(12 << 11));
+    forget("/stampdir"); assert(caldera_fat_remove(&fs, "/stampdir") == FAT_OK);
+    check_clean();
+}
+static void test_rename(void) {
+    caldera_fat_info info, before;
+    assert(caldera_fat_mkdir(&fs, "/rn") == FAT_OK && caldera_fat_mkdir(&fs, "/rn/one") == FAT_OK && caldera_fat_mkdir(&fs, "/rn/two") == FAT_OK);
+    caldera_fat_set_time(&fs, 1650000000);
+    put("/rn/a.txt", 5000, 710);
+    caldera_fat_set_time(&fs, 1900000000);                                         /* a later "now": a rename must not touch the file's own stamp */
+    assert(caldera_fat_stat(&fs, "/rn/a.txt", &before) == FAT_OK);
+    /* short name to a long name, then across directories, then back to a short name */
+    mv("/rn/a.txt", "/rn/a much longer name than before.txt", 5000, 710);
+    assert(caldera_fat_stat(&fs, "/rn/a.txt", &info) == FAT_E_NOTFOUND);
+    assert(caldera_fat_stat(&fs, "/rn/a much longer name than before.txt", &info) == FAT_OK && info.size == 5000 && info.wdate == before.wdate && info.wtime == before.wtime && info.first_cluster == before.first_cluster);
+    mv("/rn/a much longer name than before.txt", "/rn/one/MOVED.BIN", 5000, 710);
+    mv("/rn/one/MOVED.BIN", "/rn/two/x.y", 5000, 710);
+    assert(caldera_fat_stat(&fs, "/rn/two/x.y", &info) == FAT_OK && info.wdate == before.wdate && info.wtime == before.wtime);
+    /* creation time is kept too (not just the last-write time) */
+    caldera_fat_set_time(&fs, 1600000000); put("/rn/born.txt", 12, 713); caldera_fat_set_time(&fs, 1900000000);
+    assert(caldera_fat_stat(&fs, "/rn/born.txt", &before) == FAT_OK && caldera_fat_dos_to_unix(before.cdate, before.ctime) == 1600000000);
+    mv("/rn/born.txt", "/rn/one/born again.txt", 12, 713);
+    assert(caldera_fat_stat(&fs, "/rn/one/born again.txt", &info) == FAT_OK && info.cdate == before.cdate && info.ctime == before.ctime && info.wdate == before.wdate && info.wtime == before.wtime);
+    /* an entry in another directory at the same slot number is a different entry, not "the same one" */
+    assert(caldera_fat_mkdir(&fs, "/rn/d1") == FAT_OK && caldera_fat_mkdir(&fs, "/rn/d2") == FAT_OK);
+    put("/rn/d1/f.txt", 5, 714); put("/rn/d2/F2.TXT", 6, 715);
+    assert(caldera_fat_rename(&fs, "/rn/d1/f.txt", "/rn/d2/F2.TXT") == FAT_E_EXISTS);
+    expect_file("/rn/d1/f.txt", 5, 714); expect_file("/rn/d2/F2.TXT", 6, 715);
+    /* a read-only file and a read-only volume cannot be renamed */
+    assert(caldera_fat_rename(&fs, "/READONLY.TXT", "/other_name.txt") == FAT_E_READONLY);
+    { fs.read_only = 1; assert(caldera_fat_rename(&fs, "/rn/d1/f.txt", "/rn/d1/g.txt") == FAT_E_READONLY); fs.read_only = 0; }
+    assert(caldera_fat_rename(&fs, "/rn/d1/f.txt", "/rn/q?.txt") == FAT_E_NAME && caldera_fat_rename(&fs, "/rn/d1/f.txt", "/rn/trailing.") == FAT_E_NAME);
+    /* refusals leave everything as it was */
+    put("/rn/other.txt", 30, 711);
+    assert(caldera_fat_rename(&fs, "/rn/two/x.y", "/rn/other.txt") == FAT_E_EXISTS);
+    assert(caldera_fat_rename(&fs, "/rn/two/x.y", "/rn/OTHER.TXT") == FAT_E_EXISTS);                          /* names match case-insensitively */
+    assert(caldera_fat_rename(&fs, "/rn/nothing", "/rn/z.txt") == FAT_E_NOTFOUND);
+    assert(caldera_fat_rename(&fs, "/rn/two/x.y", "/nodir/z.txt") == FAT_E_NOTFOUND);
+    assert(caldera_fat_rename(&fs, "/rn/other.txt/q", "/rn/z.txt") == FAT_E_NOTDIR);
+    assert(caldera_fat_rename(&fs, "relative", "/x") == FAT_E_ARG && caldera_fat_rename(&fs, "/", "/x") == FAT_E_ARG && caldera_fat_rename(&fs, "/rn/two/x.y", 0) == FAT_E_ARG);
+    expect_file("/rn/two/x.y", 5000, 710); expect_file("/rn/other.txt", 30, 711);
+    check_clean();
+    /* a change of letter case only */
+    mv("/rn/other.txt", "/rn/Other.TXT", 30, 711);
+    { listing *l = calloc(1, sizeof *l); assert(caldera_fat_list(&fs, "/rn", collect, l) == FAT_OK && has(l, "Other.TXT") && !has(l, "other.txt")); free(l); }
+    mv("/rn/Other.TXT", "/rn/a really long mixed Case name.txt", 30, 711);
+    mv("/rn/a really long mixed Case name.txt", "/rn/A really long mixed case name.txt", 30, 711);                 /* long name, case only */
+    --deleted_n;                                                                                           /* same file for the oracle (it compares names case-insensitively) */
+    /* directories: rename in place, move to another parent, ".." follows, contents stay reachable */
+    assert(caldera_fat_mkdir(&fs, "/rn/tree") == FAT_OK && caldera_fat_mkdir(&fs, "/rn/tree/leaf") == FAT_OK);
+    put("/rn/tree/leaf/deep.bin", 7777, 712);
+    mv("/rn/tree", "/rn/renamed tree directory", 0xFFFFFFFFu, 0);
+    assert(caldera_fat_stat(&fs, "/rn/renamed tree directory/leaf/deep.bin", &info) == FAT_OK && info.size == 7777);
+    mv("/rn/renamed tree directory", "/rn/two/tree2", 0xFFFFFFFFu, 0);
+    assert(caldera_fat_stat(&fs, "/rn/two/tree2/..", &info) == FAT_OK && (info.attr & 0x10));
+    { caldera_fat_info up, two; assert(caldera_fat_stat(&fs, "/rn/two/tree2/..", &up) == FAT_OK && caldera_fat_stat(&fs, "/rn/two", &two) == FAT_OK && up.first_cluster == two.first_cluster); }
+    expect_file("/rn/two/tree2/leaf/deep.bin", 7777, 712);
+    forget("/rn/tree/leaf/deep.bin"); record("/rn/two/tree2/leaf/deep.bin", 7777, 712);
+    mv("/rn/two/tree2", "/ROOTTREE", 0xFFFFFFFFu, 0);                                                        /* to the root: ".." becomes cluster 0 */
+    { caldera_fat_info up; assert(caldera_fat_stat(&fs, "/ROOTTREE/..", &up) == FAT_OK && up.first_cluster == 0); }
+    forget("/rn/two/tree2/leaf/deep.bin"); record("/ROOTTREE/leaf/deep.bin", 7777, 712); expect_file("/ROOTTREE/leaf/deep.bin", 7777, 712);
+    /* a directory cannot move into itself or below itself, and "." / ".." are not renamable */
+    assert(caldera_fat_rename(&fs, "/ROOTTREE", "/ROOTTREE/inside") == FAT_E_ARG);
+    assert(caldera_fat_rename(&fs, "/ROOTTREE", "/ROOTTREE/leaf/inside") == FAT_E_ARG);
+    assert(caldera_fat_rename(&fs, "/ROOTTREE/leaf", "/ROOTTREE/leaf/x") == FAT_E_ARG);
+    assert(caldera_fat_rename(&fs, "/ROOTTREE/.", "/ROOTTREE/dot") != FAT_OK && caldera_fat_rename(&fs, "/ROOTTREE/..", "/ROOTTREE/dotdot") != FAT_OK);
+    check_clean();
+    /* a sibling move is fine, and a directory can take the name of a file that was moved away */
+    mv("/ROOTTREE/leaf", "/ROOTTREE/leaf2", 0xFFFFFFFFu, 0);
+    forget("/ROOTTREE/leaf/deep.bin"); record("/ROOTTREE/leaf2/deep.bin", 7777, 712); expect_file("/ROOTTREE/leaf2/deep.bin", 7777, 712);
+    /* a destination directory that must grow to take the entry (a long name needs several slots) */
+    assert(caldera_fat_mkdir(&fs, "/rn/big") == FAT_OK);
+    for (int i = 0; i < 40; ++i) { char pth[96]; snprintf(pth, sizeof pth, "/rn/big/filler file with a long name %02d.txt", i); put(pth, 1, 800 + i); }
+    mv("/rn/two/x.y", "/rn/big/the moved file with another quite long name.dat", 5000, 710);
+    /* an I/O error part-way: the file stays reachable under at least one name */
+    int ok_names = 0;
+    for (UINT64 cut = 1; cut < 40; cut += 3) {
+        char src[64]; snprintf(src, sizeof src, "/rn/cut%llu.txt", (unsigned long long)cut);
+        put(src, 20, 900 + cut);
+        io_ops = 0; inject_after = cut;
+        char dst[96]; snprintf(dst, sizeof dst, "/rn/big/cut target with a longish name %llu.txt", (unsigned long long)cut);
+        int r = caldera_fat_rename(&fs, src, dst);
+        inject_after = ~0ULL;
+        caldera_fat_info a, b; int ha = caldera_fat_stat(&fs, src, &a) == FAT_OK, hb = caldera_fat_stat(&fs, dst, &b) == FAT_OK;
+        assert(ha || hb);                                                                          /* never lost */
+        if (r == FAT_OK) assert(!ha && hb); else if (ha && hb) { assert(caldera_fat_remove(&fs, dst) == FAT_OK); }
+        ok_names += r == FAT_OK;
+        if (ha) { forget(src); assert(caldera_fat_remove(&fs, src) == FAT_OK); } else { forget(dst); assert(caldera_fat_remove(&fs, dst) == FAT_OK); }
+        forget(src);
+    }
+    (void)ok_names;
+    check_clean();
+}
+
 /* ---- positional writes ---- */
 typedef struct { char path[96]; UINT8 *model; UINT32 size; } model_file;
 static model_file models[4]; static int model_n;
@@ -382,6 +514,8 @@ int main(int argc, char **argv) {
     if (small_clusters) {
         test_write();
         test_space_accounting();
+        test_time();
+        test_rename();
         test_write_at();
         test_io_errors();
         test_mount_rejects();

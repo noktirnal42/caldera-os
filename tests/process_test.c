@@ -74,7 +74,10 @@ static INT64 f_bootslot(caldera_process *p, UINT32 op, void *buf, UINT64 arg) {
 }
 static UINT32 rnd_flags_seen; static int rnd_ret, rnd_calls;
 static int f_getrandom(void *buf, UINT64 len, UINT32 flags) { ++rnd_calls; rnd_flags_seen = flags; if (rnd_ret) return rnd_ret; for (UINT64 i = 0; i < len; ++i) ((UINT8 *)buf)[i] = (UINT8)(0xA0 + i); return 0; }
-static const caldera_sys_ops OPS = { f_console, f_block, f_wake, f_yield, f_exit, f_spawn, &test_vfs, f_wait, f_now, f_sleep, f_kill, 0, f_getrandom, 0, 0, 0 };
+static int si_calls, pi_calls;
+static void f_sysinfo(caldera_sysinfo *si) { ++si_calls; si->uptime_ms = 123456; si->mem_total = 1000; si->mem_free = 400; si->procs_max = 8; si->procs_used = 2; si->cpus = 1; si->abi_version = 99; si->syscall_max = 99; }   /* the syscall layer overrides the version fields */
+static int f_procinfo(UINT32 i, caldera_procinfo *pi) { ++pi_calls; if (i > 1) return 0; pi->pid = 50 + i; pi->ppid = 1; strcpy(pi->name, i ? "second" : "first"); return 1; }
+static const caldera_sys_ops OPS = { f_console, f_block, f_wake, f_yield, f_exit, f_spawn, &test_vfs, f_wait, f_now, f_sleep, f_kill, 0, f_getrandom, 0, 0, 0, 0, 0 };
 
 static UINT8 image[4096 * 5];
 static UINT64 make_image(UINT32 text_pages, UINT32 data_pages, UINT32 entry) {
@@ -317,6 +320,20 @@ static void test_syscalls(void) {
         caldera_sys_ops nc = OPS; nc.clock = 0; g[0] = CALDERA_CLOCK_GET; g[1] = ua; assert(caldera_syscall(p, CALDERA_SYS_CLOCK, g, &nc) == CALDERA_E_NOSYS);
         p->flags = saved;
     }
+    {   /* SYSINFO: the version fields come from the syscall layer, the rest from the kernel; PROCINFO enumerates and reports the end as 0 */
+        caldera_sys_ops so = OPS; so.sysinfo = f_sysinfo; so.procinfo = f_procinfo; UINT64 ua = CALDERA_USER_TOP - 512; caldera_sysinfo si; caldera_procinfo pi;
+        UINT64 g[6] = { CALDERA_SYSINFO_INFO, 0, ua };
+        assert(caldera_syscall(p, CALDERA_SYS_SYSINFO, g, &so) == 0 && caldera_process_copy_in(p, &si, ua, sizeof si) && si.abi_version == CALDERA_ABI_VERSION && si.syscall_max == CALDERA_SYSCALL_MAX && si.uptime_ms == 123456 && si.mem_total == 1000 && si.procs_used == 2 && si.cpus == 1);
+        { int c0 = si_calls; g[2] = 0x48000000; assert(caldera_syscall(p, CALDERA_SYS_SYSINFO, g, &so) == CALDERA_E_FAULT && si_calls == c0); }          /* a bad buffer is refused before the kernel does any work */
+        g[2] = CALDERA_USER_TOP - 8; assert(caldera_syscall(p, CALDERA_SYS_SYSINFO, g, &so) == CALDERA_E_FAULT);                                  /* the whole struct must fit */
+        g[2] = ua; assert(caldera_syscall(p, CALDERA_SYS_SYSINFO, g, (caldera_sys_ops *)&OPS) == CALDERA_E_NOSYS);
+        g[0] = CALDERA_SYSINFO_PROC; g[1] = 1; assert(caldera_syscall(p, CALDERA_SYS_SYSINFO, g, &so) == 1 && caldera_process_copy_in(p, &pi, ua, sizeof pi) && pi.pid == 51 && !strcmp(pi.name, "second"));
+        g[1] = 2; assert(caldera_syscall(p, CALDERA_SYS_SYSINFO, g, &so) == 0);                                                                    /* past the end */
+        g[1] = 0x100000001ull; assert(caldera_syscall(p, CALDERA_SYS_SYSINFO, g, &so) == 0);                                                      /* an index that does not fit 32 bits is past the end, not index 1 */
+        { int c0 = pi_calls; g[1] = 0; g[2] = 0x48000000; assert(caldera_syscall(p, CALDERA_SYS_SYSINFO, g, &so) == CALDERA_E_FAULT && pi_calls == c0); }
+        g[2] = ua; so.procinfo = 0; assert(caldera_syscall(p, CALDERA_SYS_SYSINFO, g, &so) == CALDERA_E_NOSYS);
+        g[0] = 9; assert(caldera_syscall(p, CALDERA_SYS_SYSINFO, g, &so) == CALDERA_E_INVAL);
+    }
     {   /* WINDOW: needs the GUI right; the arguments reach the window service untouched; no service: E_NOSYS */
         caldera_sys_ops wo = OPS; wo.window = f_window; UINT64 g[6] = { CALDERA_WIN_PRESENT, 11, 22, 33 }; UINT32 saved = p->flags; int calls = win_calls;
         p->flags = saved & ~CALDERA_CAP_GUI; assert(caldera_syscall(p, CALDERA_SYS_WINDOW, g, &wo) == CALDERA_E_PERM && win_calls == calls);
@@ -537,13 +554,14 @@ static void test_spawn_wait(void) {
 typedef struct { char path[64]; int used, is_dir; UINT8 data[9000]; UINT32 size; } fnode;
 static fnode fnodes[8];
 static fnode *ff(const char *p) { for (int i = 0; i < 8; ++i) if (fnodes[i].used && !strcmp(fnodes[i].path, p)) return &fnodes[i]; return 0; }
-static int fk_stat(void *c, const char *p, caldera_vfs_stat *st) { (void)c; if (!strcmp(p, "/")) { st->size = 0; st->is_dir = 1; return 0; } fnode *n = ff(p); if (!n) return CALDERA_E_NOENT; st->size = n->size; st->is_dir = n->is_dir; return 0; }
+static int fk_stat(void *c, const char *p, caldera_vfs_stat *st) { (void)c; if (!strcmp(p, "/")) { st->size = 0; st->is_dir = 1; return 0; } fnode *n = ff(p); if (!n) return CALDERA_E_NOENT; st->size = n->size; st->is_dir = n->is_dir; st->mtime = 1700000000; st->ctime = 1600000000; return 0; }
 static int fk_read(void *c, const char *p, UINT64 o, void *b, UINT32 l, UINT32 *d) { (void)c; fnode *n = ff(p); *d = 0; if (!n) return CALDERA_E_NOENT; if (o >= n->size) return 0; UINT32 k = n->size - (UINT32)o < l ? n->size - (UINT32)o : l; memcpy(b, n->data + o, k); *d = k; return 0; }
 static int fk_write(void *c, const char *p, UINT64 o, const void *b, UINT32 l, UINT32 *d) { (void)c; fnode *n = ff(p); if (!n) return CALDERA_E_NOENT; if (o + l > sizeof n->data) return CALDERA_E_NOSPC; if (o > n->size) memset(n->data + n->size, 0, o - n->size); memcpy(n->data + o, b, l); if (o + l > n->size) n->size = (UINT32)(o + l); *d = l; return 0; }
 static int fk_create(void *c, const char *p) { (void)c; fnode *n = ff(p); if (n) { n->size = 0; return 0; } for (int i = 0; i < 8; ++i) if (!fnodes[i].used) { fnodes[i].used = 1; fnodes[i].is_dir = 0; fnodes[i].size = 0; strcpy(fnodes[i].path, p); return 0; } return CALDERA_E_NOSPC; }
 static int fk_mkdir(void *c, const char *p) { int r = fk_create(c, p); if (!r) ff(p)->is_dir = 1; return r; }
 static int fk_remove(void *c, const char *p) { (void)c; fnode *n = ff(p); if (!n) return CALDERA_E_NOENT; n->used = 0; return 0; }
-static int fk_readdir(void *c, const char *d, UINT32 i, caldera_vfs_dirent *o) { (void)c; (void)d; UINT32 k = 0; for (int j = 0; j < 8; ++j) if (fnodes[j].used && strchr(fnodes[j].path + 1, '/') == 0) { if (k++ == i) { strcpy(o->name, fnodes[j].path + 1); o->size = fnodes[j].size; o->is_dir = fnodes[j].is_dir; return 1; } } return 0; }
+static int fk_readdir(void *c, const char *d, UINT32 i, caldera_vfs_dirent *o) { (void)c; (void)d; UINT32 k = 0; for (int j = 0; j < 8; ++j) if (fnodes[j].used && strchr(fnodes[j].path + 1, '/') == 0) { if (k++ == i) { strcpy(o->name, fnodes[j].path + 1); o->size = fnodes[j].size; o->is_dir = fnodes[j].is_dir; o->mtime = 1700000002; return 1; } } return 0; }
+static int fk_rename(void *c, const char *a, const char *b) { (void)c; fnode *n = ff(a); if (!n) return CALDERA_E_NOENT; if (ff(b)) return CALDERA_E_EXIST; if (strlen(b) >= sizeof n->path) return CALDERA_E_NAMETOOLONG; strcpy(n->path, b); return 0; }
 static int fk_console_len; static char fk_console[512];
 static void fk_console_write(void *c, const char *t, UINT32 n) { (void)c; memcpy(fk_console + fk_console_len, t, n); fk_console_len += (int)n; }
 static void fk_wake(void *c, const void *k) { (void)c; (void)k; }
@@ -562,7 +580,7 @@ static void test_file_syscalls(void) {
     static caldera_process p;
     UINT64 size = make_elf();
     memset(fnodes, 0, sizeof fnodes);
-    caldera_vfs_ops fops = { 0, fk_stat, fk_read, fk_write, fk_create, fk_mkdir, fk_remove, fk_readdir };
+    caldera_vfs_ops fops = { 0, fk_stat, fk_read, fk_write, fk_create, fk_mkdir, fk_remove, fk_readdir, fk_rename };
     caldera_vfs_init(&test_vfs, &fops, fk_console_write, fk_wake, 0);
     fk_console_len = 0;
     strcpy(fnodes[0].path, "/f"); fnodes[0].used = 1; fnodes[0].size = 7000; for (int i = 0; i < 7000; ++i) fnodes[0].data[i] = (UINT8)(i * 13 + 5);
@@ -622,7 +640,7 @@ static void test_file_syscalls(void) {
     PUTPATH("/f"); int ffd = (int)SC(CALDERA_SYS_OPEN, pathva, CALDERA_O_RDONLY); PUTPATH("/");
     assert(SC(CALDERA_SYS_READDIR, rfd, 0x48000000) == CALDERA_E_FAULT && SC(CALDERA_SYS_READDIR, ffd, deva) == CALDERA_E_NOTDIR && SC(CALDERA_SYS_READDIR, 99, deva) == CALDERA_E_BADHANDLE);
     SC(CALDERA_SYS_CLOSE, ffd);
-    while (SC(CALDERA_SYS_READDIR, rfd, deva) == 1) { assert(caldera_process_copy_in(&p, &de, deva, sizeof de)); ++count; assert(de.name[0] && strlen(de.name) < 256); }
+    while (SC(CALDERA_SYS_READDIR, rfd, deva) == 1) { assert(caldera_process_copy_in(&p, &de, deva, sizeof de)); ++count; assert(de.name[0] && strlen(de.name) < 256 && de.mtime == 1700000002); }
     assert(count == 3);                                                                 /* f, g, sub */
     PUTPATH("/g"); assert(SC(CALDERA_SYS_UNLINK, pathva) == 0 && !ff("/g") && SC(CALDERA_SYS_UNLINK, pathva) == CALDERA_E_NOENT);
     PUTPATH("/"); assert(SC(CALDERA_SYS_UNLINK, pathva) == CALDERA_E_INVAL);          /* never the root */
@@ -664,7 +682,7 @@ static void test_cwd(void) {
     static caldera_process p;
     UINT64 size = make_elf();
     memset(fnodes, 0, sizeof fnodes);
-    caldera_vfs_ops fops = { 0, fk_stat, fk_read, fk_write, fk_create, fk_mkdir, fk_remove, fk_readdir };
+    caldera_vfs_ops fops = { 0, fk_stat, fk_read, fk_write, fk_create, fk_mkdir, fk_remove, fk_readdir, fk_rename };
     caldera_vfs_init(&test_vfs, &fops, fk_console_write, fk_wake, 0);
     strcpy(fnodes[0].path, "/d"); fnodes[0].used = 1; fnodes[0].is_dir = 1;
     strcpy(fnodes[1].path, "/d/e"); fnodes[1].used = 1; fnodes[1].is_dir = 1;
@@ -697,6 +715,19 @@ static void test_cwd(void) {
     CP("f.txt"); assert(S(CALDERA_SYS_STAT, pv, bv) == 0);
     CP("made"); assert(S(CALDERA_SYS_MKDIR, pv) == 0 && fk_stat(0, "/d/made", &(caldera_vfs_stat){0}) == 0);
     assert(S(CALDERA_SYS_UNLINK, pv) == 0 && fk_stat(0, "/d/made", &(caldera_vfs_stat){0}) == CALDERA_E_NOENT);
+    /* stat reports the stamps; RENAME resolves both names against the working directory and passes the flags through */
+    { caldera_user_stat us; CP("f.txt"); assert(S(CALDERA_SYS_STAT, pv, bv) == 0 && caldera_process_copy_in(&p, &us, bv, sizeof us) && us.size == 3 && us.mtime == 1700000000 && us.ctime == 1600000000); }
+    CP("f.txt"); assert(caldera_process_copy_out(&p, bv, "g.txt", 6));
+    assert(S(CALDERA_SYS_RENAME, pv, bv, 0) == 0 && fk_stat(0, "/d/f.txt", &(caldera_vfs_stat){0}) == CALDERA_E_NOENT && fk_stat(0, "/d/g.txt", &(caldera_vfs_stat){0}) == 0);
+    assert(S(CALDERA_SYS_RENAME, pv, bv, 0) == CALDERA_E_NOENT);                                         /* the source is gone */
+    CP("g.txt"); assert(caldera_process_copy_out(&p, bv, "../top.txt", 11));
+    assert(S(CALDERA_SYS_RENAME, pv, bv, 0) == CALDERA_E_EXIST && fk_stat(0, "/d/g.txt", &(caldera_vfs_stat){0}) == 0);
+    assert(S(CALDERA_SYS_RENAME, pv, bv, CALDERA_RENAME_REPLACE) == 0 && fk_stat(0, "/d/g.txt", &(caldera_vfs_stat){0}) == CALDERA_E_NOENT);    /* the replace flag reaches the VFS */
+    { caldera_vfs_stat vs; assert(fk_stat(0, "/top.txt", &vs) == 0 && vs.size == 3); }                    /* /top.txt is now the old g.txt */
+    assert(S(CALDERA_SYS_RENAME, 0x48000000, bv, 0) == CALDERA_E_FAULT && S(CALDERA_SYS_RENAME, bv, 0x48000000, 0) == CALDERA_E_FAULT);
+    assert(S(CALDERA_SYS_RENAME, bv, pv, 2) == CALDERA_E_INVAL);
+    { caldera_sys_ops nov = W; nov.vfs = 0; UINT64 ra[6] = { pv, bv, 0, 0, 0, 0 }; assert(caldera_syscall(&p, CALDERA_SYS_RENAME, ra, &nov) == CALDERA_E_NOSYS); }
+    CP("e"); assert(caldera_process_copy_out(&p, bv, "e/x", 4)); assert(S(CALDERA_SYS_RENAME, pv, bv, 0) == CALDERA_E_INVAL);          /* a directory below itself (checked by the VFS) */
     UINT64 spawn_a[6] = { pv, 0, 0, 0, 0, 0 }; CP("tool.elf");
     p.flags = CALDERA_CAP_SPAWN; assert(caldera_syscall(&p, CALDERA_SYS_SPAWN, spawn_a, &OPS) == 42 && !strcmp(spawned_path, "/d/tool.elf"));   /* programs are found relative to it too */
     /* a path that is short as written but too long once resolved is refused, not truncated */
@@ -814,7 +845,7 @@ static void test_sockets(void) {
     UINT64 size = make_elf();
     memset(&p, 0, sizeof p); memset(&q, 0, sizeof q);
     memset(fnodes, 0, sizeof fnodes);
-    caldera_vfs_ops fops = { 0, fk_stat, fk_read, fk_write, fk_create, fk_mkdir, fk_remove, fk_readdir };
+    caldera_vfs_ops fops = { 0, fk_stat, fk_read, fk_write, fk_create, fk_mkdir, fk_remove, fk_readdir, fk_rename };
     caldera_vfs_init(&test_vfs, &fops, fk_console_write, fk_wake, 0);
     caldera_vfs_set_sockets(&test_vfs, nv_read, nv_write, nv_close, &ns_key);
     assert(caldera_process_create_elf(&p, &pmm, &kernel_pt, &M, elf_file, size, 0, CALDERA_CAP_NET));

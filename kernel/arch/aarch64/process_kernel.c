@@ -45,12 +45,15 @@ static int vfs_stat(void *c, const char *path, caldera_vfs_stat *st) {
     caldera_fat_info i; int r = caldera_fat_stat(c, path, &i);
     if (r != FAT_OK) return fat_err(r);
     st->size = i.size; st->is_dir = (i.attr & CALDERA_FAT_ATTR_DIR) != 0;
+    st->mtime = caldera_fat_dos_to_unix(i.wdate, i.wtime); st->ctime = caldera_fat_dos_to_unix(i.cdate, i.ctime);
     return 0;
 }
+/* Files this driver writes are stamped with the wall clock (UTC) once it has been set; before that, with the driver's fixed default. */
+static void stamp(void *c) { INT64 us = caldera_wall_now_us(); caldera_fat_set_time(c, us > 0 ? us / 1000000 : 0); }
 static int vfs_read(void *c, const char *path, UINT64 off, void *buf, UINT32 len, UINT32 *done) { return fat_err(caldera_fat_read(c, path, off, buf, len, done)); }
-static int vfs_write_at(void *c, const char *path, UINT64 off, const void *data, UINT32 len, UINT32 *done) { return fat_err(caldera_fat_write_at(c, path, off, data, len, done)); }
-static int vfs_create(void *c, const char *path) { return fat_err(caldera_fat_write_file(c, path, "", 0)); }   /* creates, or empties an existing file */
-static int vfs_mkdir(void *c, const char *path) { return fat_err(caldera_fat_mkdir(c, path)); }
+static int vfs_write_at(void *c, const char *path, UINT64 off, const void *data, UINT32 len, UINT32 *done) { stamp(c); return fat_err(caldera_fat_write_at(c, path, off, data, len, done)); }
+static int vfs_create(void *c, const char *path) { stamp(c); return fat_err(caldera_fat_write_file(c, path, "", 0)); }   /* creates, or empties an existing file */
+static int vfs_mkdir(void *c, const char *path) { stamp(c); return fat_err(caldera_fat_mkdir(c, path)); }
 static int vfs_remove(void *c, const char *path) {
     caldera_fat_info i; int r = caldera_fat_stat(c, path, &i);
     if (r == FAT_OK && (i.attr & CALDERA_FAT_ATTR_DIR)) { r = caldera_fat_remove(c, path); return r == FAT_E_NOTEMPTY ? CALDERA_E_EXIST : fat_err(r); }
@@ -62,7 +65,7 @@ static int dir_cb(void *c, const caldera_fat_info *info) {
     if (w->seen++ != w->want) return 0;
     UINT32 n = 0;
     for (; info->name[n] && n < sizeof w->out->name - 1; ++n) w->out->name[n] = info->name[n];
-    w->out->name[n] = 0; w->out->size = info->size; w->out->is_dir = (info->attr & CALDERA_FAT_ATTR_DIR) != 0;
+    w->out->name[n] = 0; w->out->size = info->size; w->out->is_dir = (info->attr & CALDERA_FAT_ATTR_DIR) != 0; w->out->mtime = caldera_fat_dos_to_unix(info->wdate, info->wtime);
     w->found = 1;
     return 1;
 }
@@ -71,6 +74,7 @@ static int vfs_readdir(void *c, const char *dir, UINT32 index, caldera_vfs_diren
     int r = caldera_fat_list(c, dir, dir_cb, &w);
     return r != FAT_OK ? fat_err(r) : w.found;
 }
+static int vfs_rename(void *c, const char *from, const char *to) { stamp(c); return fat_err(caldera_fat_rename(c, from, to)); }
 static void vfs_console(void *c, const char *text, UINT32 n) { (void)c; caldera_console_write(text, n); }
 static void vfs_wake(void *c, const void *key) { (void)c; caldera_task_wake(key); }
 
@@ -133,7 +137,7 @@ void caldera_exec_set_volume(struct caldera_fat *fs, caldera_pmm *pmm) {
         caldera_process_reap_orphans();
         OPS.vfs = 0;
     } else {
-        caldera_vfs_ops ops = { fs, vfs_stat, vfs_read, vfs_write_at, vfs_create, vfs_mkdir, vfs_remove, vfs_readdir };
+        caldera_vfs_ops ops = { fs, vfs_stat, vfs_read, vfs_write_at, vfs_create, vfs_mkdir, vfs_remove, vfs_readdir, vfs_rename };
         caldera_vfs_init(&kvfs, &ops, vfs_console, vfs_wake, 0);
         caldera_vfs_set_console_input(&kvfs, caldera_console_in_read, caldera_console_in_key());
         caldera_netsvc_attach(&kvfs);
@@ -166,6 +170,8 @@ static INT64 do_exec(caldera_process *parent, const char *path, UINT32 argc, con
     caldera_pmm_free_range(exec_pmm, (UINT64)(UINTN)image, pages);
     if (!ok) { slot->state = PROC_FREE; return CALDERA_E_NOENT; }
     slot->parent_pid = parent ? parent->pid : 0;
+    { const char *base = path; for (const char *q = path; *q; ++q) if (*q == '/') base = q + 1;
+      UINT32 k = 0; for (; base[k] && k + 1 < CALDERA_PROC_NAME; ++k) slot->name[k] = base[k]; for (; k < CALDERA_PROC_NAME; ++k) slot->name[k] = 0; }
     if (args) { if (!caldera_process_set_args(slot, argc, args, args_len)) { caldera_process_destroy(slot); slot->state = PROC_FREE; return CALDERA_E_INVAL; } }
     else slot->arg = numeric_arg;
     if (parent) { for (UINT32 i = 0; i < CALDERA_PATH_MAX; ++i) slot->cwd[i] = parent->cwd[i]; }   /* the child starts where its parent is */
@@ -293,7 +299,28 @@ static INT64 ops_window(caldera_process *p, UINT64 op, UINT64 a1, UINT64 a2, UIN
     if (op == CALDERA_WIN_CLOSE) return winsrv_close(srv, (UINT32)a1, p->pid) ? 0 : CALDERA_E_BADHANDLE;
     return CALDERA_E_INVAL;
 }
-static caldera_sys_ops OPS = { ops_console, ops_block, ops_wake, ops_yield, ops_exit, ops_spawn, 0, ops_wait, ops_now, ops_sleep, ops_kill, 0, caldera_rng_syscall, ops_bootslot, ops_clock, ops_window };
+static void ops_sysinfo(caldera_sysinfo *si) {
+    si->uptime_ms = ops_now();
+    if (exec_pmm) { si->mem_total = exec_pmm->pages * CALDERA_PAGE_SIZE; si->mem_free = exec_pmm->free_pages * CALDERA_PAGE_SIZE; }
+    si->procs_max = CALDERA_PROCESS_TABLE; si->procs_used = caldera_process_table_used();
+    si->windows_max = 8; si->fds_max = CALDERA_MAX_FDS; si->cpus = 1;
+}
+static int ops_procinfo(UINT32 index, caldera_procinfo *pi) {
+    UINT32 seen = 0;
+    for (UINT32 i = 0; i < CALDERA_PROCESS_TABLE; ++i) {
+        const caldera_process *p = &table[i];
+        if (p->state == PROC_FREE) continue;
+        if (seen++ != index) continue;
+        pi->pid = p->pid; pi->ppid = p->parent_pid; pi->caps = p->flags;
+        pi->state = p->state == PROC_READY ? 1u : p->state == PROC_EXITED ? 2u : p->state == PROC_FAULTED ? 3u : 4u;
+        UINT64 pages = 0; for (UINT32 b = 0; b < p->block_count; ++b) pages += p->blocks[b].pages;
+        pi->mem_bytes = pages * CALDERA_PAGE_SIZE;
+        for (UINT32 k = 0; k < CALDERA_PROC_NAME; ++k) pi->name[k] = p->name[k];
+        return 1;
+    }
+    return 0;
+}
+static caldera_sys_ops OPS = { ops_console, ops_block, ops_wake, ops_yield, ops_exit, ops_spawn, 0, ops_wait, ops_now, ops_sleep, ops_kill, 0, caldera_rng_syscall, ops_bootslot, ops_clock, ops_window, ops_sysinfo, ops_procinfo };
 void caldera_exec_set_net(const caldera_net_ops *ops) { OPS.net = ops; }
 
 void caldera_user_init(void) {

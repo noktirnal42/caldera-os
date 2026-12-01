@@ -429,7 +429,7 @@ static INT64 file_syscall(caldera_process *p, UINT64 nr, const UINT64 a[6], cons
         if (nr == CALDERA_SYS_STAT) { int pr = user_path(p, a[0], path); r = pr < 0 ? pr : caldera_vfs_stat_path(v, path, &st); }
         else r = caldera_vfs_fstat(v, &p->fds, (int)a[0], &st);
         if (r < 0) return r;
-        caldera_user_stat us = { st.size, st.is_dir ? 1u : 0u, 0 };
+        caldera_user_stat us = { st.size, st.is_dir ? 1u : 0u, 0, st.mtime, st.ctime };
         return caldera_process_copy_out(p, a[1], &us, sizeof us) ? 0 : CALDERA_E_FAULT;
     }
     case CALDERA_SYS_READDIR: {
@@ -441,8 +441,15 @@ static INT64 file_syscall(caldera_process *p, UINT64 nr, const UINT64 a[6], cons
         UINT32 n = 0;
         for (; e.name[n] && n < sizeof ud.name - 1; ++n) ud.name[n] = e.name[n];
         for (UINT32 i = n; i < sizeof ud.name; ++i) ud.name[i] = 0;
-        ud.size = e.size; ud.is_dir = e.is_dir ? 1u : 0u;
+        ud.size = e.size; ud.is_dir = e.is_dir ? 1u : 0u; ud.mtime = e.mtime;
         return caldera_process_copy_out(p, a[1], &ud, sizeof ud) ? 1 : CALDERA_E_FAULT;
+    }
+    case CALDERA_SYS_RENAME: {
+        char to[CALDERA_PATH_MAX];
+        int r = user_path(p, a[0], path);
+        if (r < 0) return r;
+        r = user_path(p, a[1], to);
+        return r < 0 ? r : caldera_vfs_rename(v, path, to, (UINT32)a[2]);
     }
     case CALDERA_SYS_MKDIR: { int r = user_path(p, a[0], path); return r < 0 ? r : caldera_vfs_mkdir(v, path); }
     case CALDERA_SYS_UNLINK: { int r = user_path(p, a[0], path); return r < 0 ? r : caldera_vfs_unlink(v, path); }
@@ -671,6 +678,28 @@ static INT64 syscall_inner(caldera_process *p, UINT64 nr, const UINT64 a[6], con
             int n = copy_user_string(p, a[1], path, sizeof path);
             if (n < 0) return n;
             return ops->bootslot(p, CALDERA_BOOT_STAGE_LOADER, path, 0);
+        }
+        return CALDERA_E_INVAL;
+    }
+    case CALDERA_SYS_RENAME:
+        return ops->vfs ? file_syscall(p, nr, a, ops) : CALDERA_E_NOSYS;
+    case CALDERA_SYS_SYSINFO: {
+        if (a[0] == CALDERA_SYSINFO_INFO) {
+            if (!ops->sysinfo) return CALDERA_E_NOSYS;
+            if (!user_range(p, a[2], sizeof(caldera_sysinfo), 1)) return CALDERA_E_FAULT;
+            caldera_sysinfo si = {0};
+            ops->sysinfo(&si);
+            si.abi_version = CALDERA_ABI_VERSION; si.syscall_max = CALDERA_SYSCALL_MAX;
+            return caldera_process_copy_out(p, a[2], &si, sizeof si) ? 0 : CALDERA_E_FAULT;
+        }
+        if (a[0] == CALDERA_SYSINFO_PROC) {
+            if (!ops->procinfo) return CALDERA_E_NOSYS;
+            if (a[1] > 0xFFFFFFFFull) return 0;
+            if (!user_range(p, a[2], sizeof(caldera_procinfo), 1)) return CALDERA_E_FAULT;
+            caldera_procinfo pi = {0};
+            int r = ops->procinfo((UINT32)a[1], &pi);
+            if (r != 1) return r;
+            return caldera_process_copy_out(p, a[2], &pi, sizeof pi) ? 1 : CALDERA_E_FAULT;
         }
         return CALDERA_E_INVAL;
     }

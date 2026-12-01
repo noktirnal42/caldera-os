@@ -48,6 +48,8 @@ enum {
     CALDERA_SYS_NETINFO6 = 44,    /* (caldera_net6_info*) the system's IPv6 addresses */
     CALDERA_SYS_CONNECT6 = 45,    /* (fd, caldera_sockaddr6*) TCP over IPv6: connect and wait (the socket is a CALDERA_SOCK_TCP one; read, write and close work as for IPv4) */
     CALDERA_SYS_WINDOW = 40,      /* (op, a1, a2, a3) windows on the desktop; needs CALDERA_CAP_GUI. op 0 CREATE (a1: width, a2: height, a3: title string): returns a window id; op 1 PRESENT (a1: id, a2: width*height 32-bit 0xRRGGBB pixels): copy the picture in; op 2 EVENT (a1: id, a2: caldera_win_event*, a3: milliseconds to wait for one, 0 = do not wait, at most one minute): 1 if an event was returned, 0 if none, E_BADHANDLE if the window is gone (closed by the user); op 3 CLOSE (a1: id). */
+    CALDERA_SYS_RENAME = 46,      /* (old*, new*, flags) move or rename a file or directory; `new` must not exist unless flags has CALDERA_RENAME_REPLACE (then an existing file is replaced; not atomic: the old target is removed first). Descriptors open on the object keep working. */
+    CALDERA_SYS_SYSINFO = 47,     /* (op, arg, buf*) op 0 SYSINFO: fills caldera_sysinfo. op 1 PROCINFO: arg = index among the existing processes, fills caldera_procinfo, returns 1, or 0 past the end */
     CALDERA_SYS_KILL = 33         /* (pid) end a running child of the caller; wait() then reports it as killed. E_NOCHILD if it is not one, E_AGAIN if it is inside the kernel doing work that cannot be abandoned (try again) */
 };
 #define CALDERA_SLEEP_MAX_MS 3600000ull
@@ -147,8 +149,24 @@ typedef struct { uint32_t ip, port; } caldera_sockaddr;
 #define CALDERA_MAX_FDS 16u
 #define CALDERA_MAX_ARGS 16u
 #define CALDERA_ARGS_BYTES 1024u
-typedef struct { uint64_t size; uint32_t is_dir, reserved; } caldera_user_stat;
-typedef struct { uint32_t size, is_dir; char name[256]; } caldera_user_dirent;
+/* mtime / ctime: seconds since 1970 (UTC; the volume keeps no zone), 2-second resolution, 0 when the object has none (pipes, the console, the root). */
+typedef struct { uint64_t size; uint32_t is_dir, reserved; int64_t mtime, ctime; } caldera_user_stat;
+typedef struct { uint32_t size, is_dir; int64_t mtime; char name[256]; } caldera_user_dirent;
+#define CALDERA_RENAME_REPLACE 1u
+/* Version of this interface. It only grows by appending (new syscalls, new trailing struct fields, new flag bits); a program that checks
+ * `abi_version >= N` for what it uses keeps working. 1 = syscalls 1-45; 2 = adds RENAME, SYSINFO, timestamps in stat/readdir. */
+#define CALDERA_ABI_VERSION 2u
+#define CALDERA_SYSCALL_MAX 47u                 /* the highest syscall number; tools/check-docs.py keeps docs and this in step with the enum above */
+#define CALDERA_SYSINFO_INFO 0
+#define CALDERA_SYSINFO_PROC 1
+typedef struct {
+    uint32_t abi_version, syscall_max;          /* CALDERA_ABI_VERSION and the highest syscall number the kernel knows */
+    uint64_t uptime_ms, mem_total, mem_free;    /* bytes of managed RAM */
+    uint32_t procs_max, procs_used, windows_max, fds_max;
+    uint32_t cpus, reserved;
+} caldera_sysinfo;
+#define CALDERA_PROC_NAME 24u
+typedef struct { uint32_t pid, ppid, state, caps; uint64_t mem_bytes; char name[CALDERA_PROC_NAME]; } caldera_procinfo;   /* state: 1 running, 2 exited, 3 faulted, 4 killed (not yet reaped) */
 
 typedef struct { uint32_t type, value; uint64_t request; } caldera_user_message; /* same layout as caldera_message */
 

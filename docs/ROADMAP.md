@@ -13,7 +13,7 @@ Everything below runs only on QEMU's ARM64 `virt` machine today. Nothing has run
 | Physical memory, page tables, W^X, heap | Done | identity map only; no higher-half kernel, no swap, no demand paging, no memory-mapped files |
 | Scheduler | Partial | preemptive round-robin, 8 tasks; no priorities, no SMP, no real-time classes |
 | Locking, sleep/block with timeout | Partial | IRQ-masking locks (single CPU); no sleeping mutex, no SMP spinlocks |
-| User mode (EL0), syscalls, capability IPC | Partial | 45 syscalls (`kernel/abi.h`: process, files, directories, cwd, pipes, ptys, poll, IPC, clock, sockets v4/v6, window, shared memory), 16 descriptors and 8 IPC handles per process, 2 MiB address space |
+| User mode (EL0), syscalls, capability IPC | Partial | 47 syscalls (`kernel/abi.h`: process, files, directories, cwd, rename, pipes, ptys, poll, IPC, clock, sockets v4/v6, window, shared memory, sysinfo/procinfo), 16 descriptors and 8 IPC handles per process, 2 MiB address space |
 | Process model | Partial | static ELF64 executables loaded from the FAT disk; `spawn`/`wait`, argv, stdio inheritance, a process table, capability inheritance with no escalation, orphan reaping, fault containment. Still missing: fork, signals, user threads, shared memory, dynamic linking, environment variables, a larger address space (one 2 MiB window), job control |
 | Wall clock (RTC at boot, CLOCK syscall, TIME right) | Done (QEMU only) | PL031 RTC only; no time zones, no leap seconds |
 | Power management, suspend, SMP | Not started | |

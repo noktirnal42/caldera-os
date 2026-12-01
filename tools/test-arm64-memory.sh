@@ -30,6 +30,7 @@ build/tests/virtio_blk_test
 clang -std=c11 -Wall -Wextra -Werror tests/gpt_test.c kernel/gpt.c kernel/blockdev.c -o build/tests/gpt_test
 build/tests/gpt_test
 zsh tools/test-fat.sh
+python3 -I tools/check-docs.py
 clang -std=c11 -Wall -Wextra -Werror -Wno-unused-function tests/net_test.c kernel/net.c kernel/net6.c -o build/tests/net_test
 build/tests/net_test
 clang -std=c11 -Wall -Wextra -Werror tests/virtio_net_test.c kernel/arch/aarch64/virtio_net.c kernel/arch/aarch64/virtio.c kernel/arch/aarch64/pmm.c kernel/lock.c -o build/tests/virtio_net_test

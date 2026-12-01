@@ -13,7 +13,7 @@ TREE = [  # path, size, seed
     ("HELLO.TXT", 14, 1), ("A long file name with spaces.txt", 1000, 2), ("MixedCase.Name.dat", 513, 3),
     ("empty.txt", 0, 4), ("UPPER.DAT", 4096, 5), ("big.bin", 300001, 6),
     ("docs/readme.md", 2500, 7), ("docs/deep/deeper/file.bin", 70000, 8), ("docs/Another Long Name Here.cfg", 33, 9),
-    ("x" * 200 + ".txt", 77, 10), ("exact512.bin", 512, 11), ("exact1024.bin", 1024, 12),
+    ("x" * 200 + ".txt", 77, 10), ("READONLY.TXT", 20, 13), ("exact512.bin", 512, 11), ("exact1024.bin", 1024, 12),
 ]
 TREE += [("many/file%03d with a longer name.txt" % i, 10 + i, 100 + i) for i in range(60)]   # forces a multi-cluster directory
 
@@ -39,6 +39,7 @@ def make(d, spc):
     run(["mformat", "-i", img, "-F", "-c", str(spc), "-v", "CALDERA", "::"])
     for name in sorted(os.listdir(tree)):
         run(["mcopy", "-i", img, "-s", "-m", os.path.join(tree, name), "::/"])
+    run(["mattrib", "-i", img, "+r", "::/READONLY.TXT"])
 
 def verify(d):
     img = os.path.join(d, "fat.img")

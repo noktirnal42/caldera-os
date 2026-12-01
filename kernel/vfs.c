@@ -286,7 +286,7 @@ int caldera_vfs_fstat(caldera_vfs *v, caldera_fdtable *t, int fd, caldera_vfs_st
     if (!o || !st) return o ? CALDERA_E_FAULT : CALDERA_E_BADHANDLE;
     if (o->kind == VFS_FILE || o->kind == VFS_DIR) return v->ops.stat(v->ops.ctx, o->path, st);
     st->size = o->kind == VFS_PIPE_READ || o->kind == VFS_PIPE_WRITE ? v->pipes[o->pipe].count : 0;
-    st->is_dir = 0;
+    st->is_dir = 0; st->mtime = st->ctime = 0;
     return 0;
 }
 
@@ -313,6 +313,52 @@ int caldera_vfs_mkdir(caldera_vfs *v, const char *path) {
 int caldera_vfs_unlink(caldera_vfs *v, const char *path) {
     if (!valid_path(path) || path[1] == 0) return CALDERA_E_INVAL;          /* never the root */
     return v->ops.remove(v->ops.ctx, path);
+}
+
+static int ci_same(const char *a, const char *b) {                       /* the same path apart from letter case (the volume matches names case-insensitively) */
+    for (;; ++a, ++b) {
+        char x = *a, y = *b;
+        if (x >= 'a' && x <= 'z') x = (char)(x - 32);
+        if (y >= 'a' && y <= 'z') y = (char)(y - 32);
+        if (x != y) return 0;
+        if (!x) return 1;
+    }
+}
+static int has_prefix(const char *path, const char *dir) {            /* is `path` the directory `dir` or below it? */
+    UINT32 n = slen(dir);
+    for (UINT32 i = 0; i < n; ++i) if (path[i] != dir[i]) return 0;
+    return path[n] == 0 || path[n] == '/';
+}
+int caldera_vfs_rename(caldera_vfs *v, const char *from, const char *to, UINT32 flags) {
+    if (!valid_path(from) || !valid_path(to) || from[1] == 0 || to[1] == 0) return CALDERA_E_INVAL;          /* never the root */
+    if (flags & ~(UINT32)CALDERA_RENAME_REPLACE) return CALDERA_E_INVAL;
+    if (!v->ops.rename) return CALDERA_E_NOSYS;
+    caldera_vfs_stat src, dst;
+    int r = v->ops.stat(v->ops.ctx, from, &src);
+    if (r < 0) return r;
+    UINT32 a = 0; while (from[a] && from[a] == to[a]) ++a;
+    if (!from[a] && !to[a]) return 0;                                      /* the same path: nothing to do */
+    if (src.is_dir && has_prefix(to, from)) return CALDERA_E_INVAL;       /* a directory cannot go below itself */
+    if (v->ops.stat(v->ops.ctx, to, &dst) == 0) {
+        if (!ci_same(from, to)) {                                          /* (the same entry under another letter case is fine) */
+            if (!(flags & CALDERA_RENAME_REPLACE) || src.is_dir || dst.is_dir) return CALDERA_E_EXIST;
+            r = v->ops.remove(v->ops.ctx, to);
+            if (r < 0) return r;
+        }
+    }
+    r = v->ops.rename(v->ops.ctx, from, to);
+    if (r < 0) return r;
+    for (UINT32 i = 0; i < CALDERA_VFS_OBJECTS; ++i) {                    /* open descriptors follow the object */
+        caldera_vfs_object *o = &v->objects[i];
+        if ((o->kind != VFS_FILE && o->kind != VFS_DIR) || !has_prefix(o->path, from)) continue;
+        char moved[CALDERA_PATH_MAX];
+        UINT32 n = slen(to), rest = slen(o->path + slen(from));
+        if (n + rest + 1 > CALDERA_PATH_MAX) { o->path[0] = 0; continue; }       /* cannot be named any more: later operations fail */
+        for (UINT32 k = 0; k < n; ++k) moved[k] = to[k];
+        for (UINT32 k = 0; k <= rest; ++k) moved[n + k] = o->path[slen(from) + k];
+        for (UINT32 k = 0; k < CALDERA_PATH_MAX; ++k) { o->path[k] = moved[k]; if (!moved[k]) break; }
+    }
+    return 0;
 }
 
 int caldera_vfs_make_pipe(caldera_vfs *v, caldera_fdtable *t, int fds[2]) {

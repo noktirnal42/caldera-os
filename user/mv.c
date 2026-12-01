@@ -1,22 +1,23 @@
 #include "libc.h"
-/* mv SRC DST: copies a file then removes the source (the filesystem has no rename yet, so this is not atomic). Directories are refused. */
+/* mv SRC DST: renames or moves a file or directory with the rename system call (atomic for the directory entry; an existing DST file is replaced, a
+ * directory is not). `mv SRC DIR` moves SRC into the directory DIR. */
 int main(int argc, char **argv) {
-    static char buf[4096];
     if (argc != 3) { eprintf("usage: mv SRC DST\n"); return 2; }
     caldera_user_stat st;
-    if (sys_stat(argv[1], &st) < 0) { eprintf("mv: %s: no such file\n", argv[1]); return 1; }
-    if (st.is_dir) { eprintf("mv: %s: directories are not supported\n", argv[1]); return 1; }
-    if (!strcmp(argv[1], argv[2])) return 0;
-    int64_t in = sys_open(argv[1], CALDERA_O_RDONLY);
-    if (in < 0) { eprintf("mv: %s: cannot open\n", argv[1]); return 1; }
-    int64_t out = sys_open(argv[2], CALDERA_O_WRONLY | CALDERA_O_CREAT | CALDERA_O_TRUNC);
-    if (out < 0) { eprintf("mv: %s: cannot create (error %d)\n", argv[2], (int)out); return 1; }
-    for (;;) {
-        int64_t n = sys_read(in, buf, sizeof buf);
-        if (n < 0 || (n > 0 && write_all((int)out, buf, (size_t)n))) { eprintf("mv: copy failed, source kept\n"); return 1; }
-        if (n == 0) break;
+    if (sys_stat(argv[1], &st) < 0) { eprintf("mv: %s: no such file or directory\n", argv[1]); return 1; }
+    char target[CALDERA_PATH_MAX];
+    const char *dst = argv[2];
+    caldera_user_stat dt;
+    if (sys_stat(dst, &dt) == 0 && dt.is_dir) {                         /* into a directory: keep the source's base name */
+        const char *base = argv[1], *q;
+        for (q = argv[1]; *q; ++q) if (*q == '/' && q[1]) base = q + 1;
+        size_t n = strlen(dst), m = strlen(base);
+        while (m && base[m - 1] == '/') --m;
+        if (n + 1 + m + 1 > sizeof target) { eprintf("mv: name too long\n"); return 1; }
+        memcpy(target, dst, n); if (n && target[n - 1] != '/') target[n++] = '/';
+        memcpy(target + n, base, m); target[n + m] = 0; dst = target;
     }
-    sys_close(in); sys_close(out);
-    if (sys_unlink(argv[1]) < 0) { eprintf("mv: copied but could not remove %s\n", argv[1]); return 1; }
+    int64_t r = sys_rename(argv[1], dst, CALDERA_RENAME_REPLACE);
+    if (r < 0) { eprintf("mv: cannot move %s to %s (error %d)\n", argv[1], dst, (int)r); return 1; }
     return 0;
 }
