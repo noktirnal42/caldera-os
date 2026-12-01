@@ -158,6 +158,8 @@ clang -std=c11 -Wall -Wextra -Werror $SAN tests/virtio_input_test.c kernel/arch/
 build/tests/virtio_input_test
 clang -std=c11 -Wall -Wextra -Werror $SAN tests/compositor_test.c kernel/gfx/compositor.c kernel/gfx/winsrv.c kernel/gfx/desktop.c kernel/gfx/gfx.c kernel/gfx/wallpaper.c kernel/gfx/wm.c kernel/input_core.c -o build/tests/compositor_test
 clang -std=c11 -Wall -Wextra -Werror $SAN tests/winsrv_test.c kernel/gfx/winsrv.c -o build/tests/winsrv_test
+clang -std=c11 -Wall -Wextra -Werror $SAN -I kernel tests/gui_test.c user/gui.c kernel/gfx/gfx.c -o build/tests/gui_test
+build/tests/gui_test
 clang -std=c11 -Wall -Wextra -Werror $SAN tests/usb_hid_test.c kernel/usb_hid.c kernel/input_core.c -o build/tests/usb_hid_test
 build/tests/usb_hid_test
 python3 -I tools/gen_net6_script.py build/tests/net6-script.txt

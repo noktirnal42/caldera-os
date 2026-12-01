@@ -38,9 +38,14 @@ ok(any("compositor: window opened: GDEMO" in l for l in lines()), "the composito
 s0 = shot("gui-0-opened")
 # window: wm position 90,90, picture 320x200 at (91,111); the button is at (20,52)-(150,84) inside the picture
 bx, by = 91 + 85, 111 + 68
-px = s0.getpixel((111, 179)); ok(all(abs(u - v) < 24 for u, v in zip(px, (0xFF, 0x6A, 0x2A))), f"the program's own drawing is on screen (the ember button outline at its left edge: {px})")
+px = s0.getpixel((111, 179)); ok(all(abs(u - v) < 24 for u, v in zip(px, (0xFF, 0xB1, 0x4A))), f"the program's own drawing is on screen (the focused toolkit button's magma outline at its left edge: {px})")
 step(lambda: click(bx, by), "gdemo: button clicked 1", "a click on the program's button reaches the program (pointer events in window coordinates)")
 step(lambda: click(bx, by), "gdemo: button clicked 2", "and again")
+step(lambda: click(91 + 27, 111 + 101), "gdemo: checkbox on", "a click on the toolkit check box toggles it")
+step(lambda: click(91 + 27, 111 + 101), "gdemo: checkbox off", "and again")
+step(lambda: click(91 + 160, 111 + 124), "gdemo: slider 50", "pressing the middle of the slider sets it to 50 (the pointer position in window coordinates)")
+step(lambda: q.drag(91 + 160, 111 + 124, 91 + 300, 111 + 124), "gdemo: slider 100", "dragging the slider to its end clamps at 100")
+click(91 + 30, 111 + 173)
 step(lambda: (q.type("hello"), q.tap("ret")), "gdemo: text 'hello'", "typed keys reach the focused program and it echoes them")
 step(lambda: (q.type("abx"), q.tap("backspace"), q.type("c"), q.tap("ret")), "gdemo: text 'abc'", "backspace works in the program")
 before = len([l for l in lines() if "compositor:" in l and "moved GDEMO" in l])
