@@ -48,7 +48,7 @@ n = wait_screen(lambda r, c: any(t.startswith("caldera$") for t in r.values()), 
 q.type("echo hello world"); q.tap("ret")
 n = wait_screen(lambda r, c: "caldera$ echo hello world" in r.values() and "hello world" in r.values() and any(r.get(i) == "hello world" and r.get(i + 1, "").startswith("caldera$") for i in r), "a typed command runs: echo, its output, a fresh prompt", n)
 q.type("ls /bin | head -n 3"); q.tap("ret")
-n = wait_screen(lambda r, c: any(r.get(i) == "INIT.ELF" and r.get(i + 1) == "HELLO.ELF" and r.get(i + 2) == "EVIL.ELF" for i in r), "a pipeline works through the pty (ls | head)", n)
+n = wait_screen(lambda r, c: any(all(r.get(i + k, "").endswith(".ELF") for k in range(3)) and len({r.get(i), r.get(i + 1), r.get(i + 2)}) == 3 and r.get(i + 3, "").startswith("caldera$") and r.get(i - 1, "").startswith("caldera$ ls /bin | head") for i in r), "a pipeline works through the pty (ls | head: exactly three program names, then the prompt; the order is the directory's, which depends on how the image was built)", n)
 q.type("seq 40"); q.tap("ret")
 n = wait_screen(lambda r, c: "40" in r.values() and "39" in r.values() and sum(1 for t in r.values() if t.isdigit()) >= 20, "40 lines of output scroll the grid", n)
 q.move(300, 200, 800, 600); time.sleep(0.5)

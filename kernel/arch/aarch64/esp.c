@@ -2,6 +2,7 @@
 #include "pci.h"
 #include "virtio_pci.h"
 #include "virtio_blk.h"
+#include "virtio_bus.h"
 #include "../../fat.h"
 #include "../../gpt.h"
 #include "../../crypto/sha256.h"
@@ -42,6 +43,7 @@ int caldera_esp_init(caldera_pmm *pmm, UINT64 ecam_base, UINT64 ecam_size) {
     }                                                                                         /* else: a bare FAT volume (a superfloppy image) */
     if (caldera_fat_mount(&fs, dev) != FAT_OK) return 0;
     last_stage = 6;
+    caldera_vbus_claim_pci(d.bus, d.dev, d.fn);
     ready = 1; writable = !vb.read_only && !fs.read_only;
     return 1;
 }

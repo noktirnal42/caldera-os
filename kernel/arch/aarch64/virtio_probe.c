@@ -118,6 +118,10 @@ UINT32 caldera_virtio_probe_all(caldera_pmm *pmm, caldera_virtio_report *report)
             caldera_vblk_shutdown(&vb);
             continue;
         }
+        {   /* only the two disks tools/make-virtio-test-disks.py makes are test disks (sector 0 holds the pattern, or the read-only marker); any other block device (the ESP's disk on PCI when it could not be mounted, a real disk) is left alone */
+            int is_test = caldera_vblk_read(&vb, 0, 1, buf) == VBLK_OK && (vb.read_only ? (buf[0] == 'C' && buf[1] == 'A' && buf[2] == 'L' && matches(buf, 0, 1, 1)) : matches(buf, 0, 1, 0));
+            if (!is_test) { say("CALDERA ARM64:   not one of the test disks: left alone\r\n"); caldera_vblk_shutdown(&vb); continue; }
+        }
         int ok = vb.read_only ? test_read_only(&vb, buf, buf2) : test_read_write(&vb, buf, buf2, &r.sectors_checked);
         if (ok) { if (vb.read_only) ++r.read_only_ok; else ++r.block_ok; }
         else { say("CALDERA ARM64:   block test failed\r\n"); ++failures; }
