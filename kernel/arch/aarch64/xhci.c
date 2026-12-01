@@ -100,14 +100,14 @@ static int msc_command(const UINT8 *cdb, UINT32 cdb_len, int in, UINT32 data_len
     if (csw[0] != 'U' || csw[1] != 'S' || csw[2] != 'B' || csw[3] != 'S' || csw[4] != (UINT8)tag || csw[5] != (UINT8)(tag >> 8) || csw[12] != 0) return -4;
     (void)data; return 0;
 }
-static int setup_msc(udev_t *d, int slot, UINT32 port, UINT32 speed, UINT8 cfgval, UINT32 ein, UINT32 eout, UINT32 min_, UINT32 mout, UINT64 in_phys, UINT8 *in_ctx) {
+static int setup_msc(udev_t *d, int slot, UINT32 route, UINT32 hub_slot, UINT32 hub_port, UINT32 hub_speed, UINT32 port, UINT32 speed, UINT8 cfgval, UINT32 ein, UINT32 eout, UINT32 min_, UINT32 mout, UINT64 in_phys, UINT8 *in_ctx) {
     if (control_xfer(d, 0x00, 9, cfgval, 0, 0, 0, 0, 0)) return 0;                                      /* SET_CONFIGURATION */
     msc_port = (UINT8)port; msc.slot = (UINT8)slot; msc.in_dci = ein * 2 + 1; msc.out_dci = eout * 2; msc.mps = min_;
     UINT64 ph; msc.buf = carve(MSC_BUF + 64, 4096, &ph); msc.buf_phys = ph; if (!msc.buf || !ring_new(&msc.in_ring, 16) || !ring_new(&msc.out_ring, 16)) return 0;
     for (UINT32 i = 0; i < 33 * csz / 4; ++i) ((UINT32 *)in_ctx)[i] = 0;
     UINT32 maxdci = msc.in_dci > msc.out_dci ? msc.in_dci : msc.out_dci;
     UINT32 *ic = (UINT32 *)in_ctx; ic[1] = 1u | (1u << msc.in_dci) | (1u << msc.out_dci);
-    UINT32 *sc = (UINT32 *)(in_ctx + csz); sc[0] = (speed << 20) | (maxdci << 27); sc[1] = port << 16;
+    UINT32 *sc = (UINT32 *)(in_ctx + csz); sc[0] = route | (speed << 20) | (maxdci << 27); sc[1] = port << 16; if (hub_slot && hub_speed == 3 && speed < 3) sc[2] = hub_slot | (hub_port << 8);
     UINT32 *eo = (UINT32 *)(in_ctx + (1 + msc.out_dci) * csz); eo[1] = (3u << 1) | (2u << 3) | (mout << 16); eo[2] = (UINT32)msc.out_ring.phys | 1; eo[3] = (UINT32)(msc.out_ring.phys >> 32); eo[4] = 1024;
     UINT32 *ei = (UINT32 *)(in_ctx + (1 + msc.in_dci) * csz); ei[1] = (3u << 1) | (6u << 3) | (min_ << 16); ei[2] = (UINT32)msc.in_ring.phys | 1; ei[3] = (UINT32)(msc.in_ring.phys >> 32); ei[4] = 1024;
     if (command((UINT32)in_phys, (UINT32)(in_phys >> 32), (12u << 10) | ((UINT32)slot << 24), 0) != 1) { say("USB: configure endpoints failed (mass storage)", ""); return 0; }
@@ -119,7 +119,39 @@ static int setup_msc(udev_t *d, int slot, UINT32 port, UINT32 speed, UINT8 cfgva
     say("USB: mass storage device ready", "");
     return 1;
 }
-static int setup_device(UINT32 port, UINT32 speed) {
+static int setup_device_at(UINT32 route, UINT32 depth, UINT32 port, UINT32 hub_slot, UINT32 hub_port, UINT32 hub_speed, UINT32 speed);
+static int hub_class_request(udev_t *d, UINT8 rt, UINT8 req, UINT16 val, UINT16 idx, UINT8 *buf, UINT64 bp, UINT16 len, int in) { return control_xfer(d, rt, req, val, idx, buf, bp, len, in); }
+/* A USB 2 hub: switch it to its configuration, tell the controller it is a hub, power its ports, and set up whatever is attached to each (polled once: no hot-plug behind a hub). */
+static int setup_hub(udev_t *d, int slot, UINT32 route, UINT32 depth, UINT32 root_port, UINT32 speed, UINT64 in_phys, UINT8 *in_ctx, UINT8 *buf, UINT64 bp) {
+    if (control_xfer(d, 0x80, 6, 0x0200, 0, buf, bp, 9, 1)) return 0;
+    UINT8 cfgval = buf[5];
+    if (control_xfer(d, 0x00, 9, cfgval, 0, 0, 0, 0, 0)) return 0;
+    if (hub_class_request(d, 0xA0, 6, 0x2900, 0, buf, bp, 8, 1)) { say("USB: could not read the hub descriptor", ""); return 0; }
+    UINT32 nports = buf[2], power_ms = (UINT32)buf[5] * 2; if (nports < 1 || nports > 15) return 0;
+    for (UINT32 i = 0; i < 33 * csz / 4; ++i) ((UINT32 *)in_ctx)[i] = 0;
+    ((UINT32 *)in_ctx)[1] = 1;                                                                           /* update the slot context: this device is a hub */
+    UINT32 *sc = (UINT32 *)(in_ctx + csz); sc[0] = route | (speed << 20) | (1u << 26) | (1u << 27); sc[1] = (root_port << 16) | (nports << 24);
+    if (command((UINT32)in_phys, (UINT32)(in_phys >> 32), (12u << 10) | ((UINT32)slot << 24), 0) != 1) { say("USB: configure hub failed", ""); return 0; }
+    say("USB: hub with ports: ", nports == 4 ? "4" : nports == 2 ? "2" : nports == 7 ? "7" : nports == 3 ? "3" : nports == 1 ? "1" : "n");
+    for (UINT32 p = 1; p <= nports; ++p) hub_class_request(d, 0x23, 3, 8, (UINT16)p, 0, 0, 0, 0);       /* SET_FEATURE PORT_POWER */
+    delay_us((power_ms + 100) * 1000);
+    for (UINT32 p = 1; p <= nports; ++p) {
+        if (hub_class_request(d, 0xA3, 0, 0, (UINT16)p, buf, bp, 4, 1)) continue;
+        UINT32 st = buf[0] | (buf[1] << 8); if (!(st & 1)) continue;                                      /* nothing connected here */
+        hub_class_request(d, 0x23, 3, 4, (UINT16)p, 0, 0, 0, 0);                                           /* SET_FEATURE PORT_RESET */
+        UINT32 chg = 0; for (int t = 0; t < 100 && !(chg & 16); ++t) { delay_us(10000); if (!hub_class_request(d, 0xA3, 0, 0, (UINT16)p, buf, bp, 4, 1)) { st = buf[0] | (buf[1] << 8); chg = buf[2] | (buf[3] << 8); } }
+        hub_class_request(d, 0x23, 1, 20, (UINT16)p, 0, 0, 0, 0);                                          /* CLEAR_FEATURE C_PORT_RESET */
+        if (!(st & 2)) continue;                                                                           /* not enabled */
+        UINT32 sp = (st & 0x200) ? 2 : (st & 0x400) ? 3 : 1;                                               /* low, high, else full speed (xHCI speed codes) */
+        setup_device_at(route | (p << (4 * depth)), depth + 1, root_port, (UINT32)slot, p, speed, sp);
+    }
+    return 1;
+}
+static int setup_device_at(UINT32 route, UINT32 depth, UINT32 port, UINT32 hub_slot, UINT32 hub_port, UINT32 hub_speed, UINT32 speed);
+static int setup_device(UINT32 port, UINT32 speed) { return setup_device_at(0, 0, port, 0, 0, 0, speed); }
+/* A device at the end of `route` (the port numbers of the hubs on the way, one nibble per tier, root first), `port` being the root port it hangs from. Behind a high-speed hub a low or
+ * full speed device also needs the hub's transaction translator (slot context dword 2). */
+static int setup_device_at(UINT32 route, UINT32 depth, UINT32 port, UINT32 hub_slot, UINT32 hub_port, UINT32 hub_speed, UINT32 speed) {
     unsigned idx = ndev; for (unsigned i = 0; i < ndev; ++i) if (dev[i].gone) { idx = i; break; }
     if (idx >= CALDERA_USB_MAX_HID && msc.ok) return 0;
     static udev_t spare; udev_t *d = idx < CALDERA_USB_MAX_HID ? &dev[idx] : &spare; UINT64 ph; int slot = 0;
@@ -130,13 +162,14 @@ static int setup_device(UINT32 port, UINT32 speed) {
     if (!d->out_ctx || !in_ctx || !ring_new(&d->ep0, 16)) return 0;
     dcbaa[slot] = d->out_phys;
     UINT32 *ic = (UINT32 *)in_ctx; ic[1] = 3;                                                      /* add flags: slot and endpoint 0 */
-    UINT32 *sc = (UINT32 *)(in_ctx + csz); sc[0] = (speed << 20) | (1u << 27); sc[1] = port << 16;
+    UINT32 *sc = (UINT32 *)(in_ctx + csz); sc[0] = route | (speed << 20) | (1u << 27); sc[1] = port << 16; if (hub_slot && hub_speed == 3 && speed < 3) sc[2] = hub_slot | (hub_port << 8);
     UINT32 mps = speed == 2 ? 8 : speed == 4 ? 512 : 64;
     UINT32 *ec = (UINT32 *)(in_ctx + 2 * csz); ec[1] = (3u << 1) | (4u << 3) | (mps << 16); ec[2] = (UINT32)d->ep0.phys | 1; ec[3] = (UINT32)(d->ep0.phys >> 32); ec[4] = 8;
     int rc = command((UINT32)in_phys, (UINT32)(in_phys >> 32), (11u << 10) | ((UINT32)slot << 24), 0);
     if (rc != 1) { say("USB: address device failed", ""); return 0; }
     UINT8 *buf = carve(512, 64, &ph); UINT64 bp = ph; if (!buf) return 0;
     if (control_xfer(d, 0x80, 6, 0x0100, 0, buf, bp, 18, 1)) { say("USB: could not read the device descriptor", ""); return 0; }
+    if (buf[4] == 9 && depth < 4) { static udev_t hubs[4]; hubs[depth] = *d; return setup_hub(&hubs[depth], slot, route, depth, port, speed, in_phys, in_ctx, buf, bp); }     /* a hub: its state moves out of the shared slot so the devices behind it cannot overwrite it */
     if (control_xfer(d, 0x80, 6, 0x0200, 0, buf, bp, 9, 1)) return 0;
     UINT32 total = buf[2] | (buf[3] << 8); if (total > 500) total = 500;
     if (control_xfer(d, 0x80, 6, 0x0200, 0, buf, bp, (UINT16)total, 1)) return 0;
@@ -148,7 +181,7 @@ static int setup_device(UINT32 port, UINT32 speed) {
           else if (type == 5 && mi >= 0 && (buf[o + 3] & 3) == 2) { if (buf[o + 2] & 0x80) { ein = buf[o + 2] & 15; min_ = buf[o + 4] | (buf[o + 5] << 8); } else { eout = buf[o + 2] & 15; mout = buf[o + 4] | (buf[o + 5] << 8); } }
           o += len;
       }
-      if (mi >= 0 && ein && eout && !msc.ok) return setup_msc(d, slot, port, speed, cfgval, (UINT32)ein, (UINT32)eout, (UINT32)min_, (UINT32)mout, in_phys, in_ctx); }
+      if (mi >= 0 && ein && eout && !msc.ok) return setup_msc(d, slot, route, hub_slot, hub_port, hub_speed, port, speed, cfgval, (UINT32)ein, (UINT32)eout, (UINT32)min_, (UINT32)mout, in_phys, in_ctx); }
     int iface = -1, sub = 0, proto = 0, ep = 0, epmps = 8, epint = 10; UINT32 rlen = 0;
     for (UINT32 o = 9; o + 2 <= total && buf[o];) {
         UINT8 len = buf[o], type = buf[o + 1];
@@ -169,7 +202,7 @@ static int setup_device(UINT32 port, UINT32 speed) {
     if (!ring_new(&d->intr, 16)) return 0; d->buf = carve(15 * 16, 64, &d->buf_phys); if (!d->buf) return 0;
     for (UINT32 i = 0; i < 32 * csz / 4; ++i) ((UINT32 *)in_ctx)[i] = 0; ((UINT32 *)in_ctx)[33 * csz / 4 - 1] = 0;
     ic = (UINT32 *)in_ctx; ic[1] = 1u | (1u << d->dci);
-    sc = (UINT32 *)(in_ctx + csz); sc[0] = (speed << 20) | (d->dci << 27); sc[1] = port << 16;
+    sc = (UINT32 *)(in_ctx + csz); sc[0] = route | (speed << 20) | (d->dci << 27); sc[1] = port << 16; if (hub_slot && hub_speed == 3 && speed < 3) sc[2] = hub_slot | (hub_port << 8);
     UINT32 interval; if (speed == 3 || speed == 4) interval = epint > 0 ? (UINT32)epint - 1 : 0; else { UINT32 v = (UINT32)epint * 8, e = 0; while ((2u << e) <= v) ++e; interval = e; }
     ec = (UINT32 *)(in_ctx + (1 + d->dci) * csz); ec[0] = interval << 16; ec[1] = (3u << 1) | (7u << 3) | ((UINT32)epmps << 16); ec[2] = (UINT32)d->intr.phys | 1; ec[3] = (UINT32)(d->intr.phys >> 32); ec[4] = 8 | (8u << 16);
     if (command((UINT32)in_phys, (UINT32)(in_phys >> 32), (12u << 10) | ((UINT32)slot << 24), 0) != 1) { say("USB: configure endpoint failed", ""); return 0; }

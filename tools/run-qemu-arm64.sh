@@ -34,6 +34,8 @@ NET_ARGS=(-global virtio-mmio.force-legacy=false -netdev "$NETDEV" -device virti
 # CALDERA_USB=1 adds an xHCI controller with a USB keyboard and tablet (and CALDERA_USB=mouse also a USB mouse): the same events arrive through the USB HID driver.
 if [[ "${CALDERA_USB:-}" == bare ]]; then NET_ARGS+=(-device qemu-xhci,id=xhci)           # a controller only: devices are plugged in later through QMP device_add
 elif [[ -n "${CALDERA_USB:-}" ]]; then NET_ARGS+=(-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0); [[ "$CALDERA_USB" == mouse ]] && NET_ARGS+=(-device usb-mouse,bus=xhci.0); fi
+# CALDERA_USB_HUB=1 (with CALDERA_NO_INPUT) puts a USB hub on the controller with a keyboard, a tablet and a mouse BEHIND it.
+if [[ -n "${CALDERA_USB_HUB:-}" ]]; then NET_ARGS+=(-device qemu-xhci,id=xhci -device usb-hub,bus=xhci.0,port=1 -device usb-kbd,bus=xhci.0,port=1.1 -device usb-tablet,bus=xhci.0,port=1.2 -device usb-mouse,bus=xhci.0,port=1.3); fi
 # CALDERA_USB_STORAGE=/path/to/raw.img attaches that image as a USB mass storage device on the xHCI controller (implies CALDERA_USB).
 if [[ -n "${CALDERA_USB_STORAGE:-}" ]]; then [[ -z "${CALDERA_USB:-}" ]] && NET_ARGS+=(-device qemu-xhci,id=xhci); NET_ARGS+=(-drive if=none,id=usbd,format=raw,file="$CALDERA_USB_STORAGE" -device usb-storage,drive=usbd,bus=xhci.0); fi
 # CALDERA_QMP=/path/to/socket exposes the QMP control socket (tools/qemu_input.py injects keyboard and pointer events through it)
