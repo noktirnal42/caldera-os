@@ -72,12 +72,19 @@ static INT64 f_bootslot(caldera_process *p, UINT32 op, void *buf, UINT64 arg) {
     else if (op == CALDERA_BOOT_STAGE) { const char *q = buf; unsigned i = 0; while (q[i] && i < sizeof bs_path - 1) { bs_path[i] = q[i]; ++i; } bs_path[i] = 0; }
     return bs_ret;
 }
+static int in_calls; static UINT32 in_op; static UINT64 in_arg; static INT64 in_ret;
+static INT64 f_install(caldera_process *p, UINT32 op, void *buf, UINT64 arg) {
+    (void)p; ++in_calls; in_op = op; in_arg = arg;
+    if (op == CALDERA_INSTALL_LIST) { caldera_install_disks *d = buf; d->count = 1; d->disk[0].index = 7; d->disk[0].mib = 128; d->disk[0].sectors = 262144; }
+    else if (op == CALDERA_INSTALL_STATUS) { caldera_install_status *st = buf; st->state = 1; st->stage = 6; st->files = 12; st->dirs = 3; st->bytes = 4096; st->error = -6; st->failed[0] = '/'; }
+    return in_ret;
+}
 static UINT32 rnd_flags_seen; static int rnd_ret, rnd_calls;
 static int f_getrandom(void *buf, UINT64 len, UINT32 flags) { ++rnd_calls; rnd_flags_seen = flags; if (rnd_ret) return rnd_ret; for (UINT64 i = 0; i < len; ++i) ((UINT8 *)buf)[i] = (UINT8)(0xA0 + i); return 0; }
 static int si_calls, pi_calls;
 static void f_sysinfo(caldera_sysinfo *si) { ++si_calls; si->uptime_ms = 123456; si->mem_total = 1000; si->mem_free = 400; si->procs_max = 8; si->procs_used = 2; si->cpus = 1; si->abi_version = 99; si->syscall_max = 99; }   /* the syscall layer overrides the version fields */
 static int f_procinfo(UINT32 i, caldera_procinfo *pi) { ++pi_calls; if (i > 1) return 0; pi->pid = 50 + i; pi->ppid = 1; strcpy(pi->name, i ? "second" : "first"); return 1; }
-static const caldera_sys_ops OPS = { f_console, f_block, f_wake, f_yield, f_exit, f_spawn, &test_vfs, f_wait, f_now, f_sleep, f_kill, 0, f_getrandom, 0, 0, 0, 0, 0 };
+static const caldera_sys_ops OPS = { f_console, f_block, f_wake, f_yield, f_exit, f_spawn, &test_vfs, f_wait, f_now, f_sleep, f_kill, 0, f_getrandom, 0, 0, 0, 0, 0, 0 };
 
 static UINT8 image[4096 * 5];
 static UINT64 make_image(UINT32 text_pages, UINT32 data_pages, UINT32 entry) {
@@ -371,6 +378,27 @@ static void test_syscalls(void) {
         g[0] = CALDERA_BOOT_CONFIRM; bs_ret = 1; assert(caldera_syscall(p, CALDERA_SYS_BOOTSLOT, g, &bo) == 1 && bs_op == CALDERA_BOOT_CONFIRM);
         g[0] = 9; assert(caldera_syscall(p, CALDERA_SYS_BOOTSLOT, g, &bo) == CALDERA_E_INVAL);
         caldera_sys_ops nb = OPS; nb.bootslot = 0; g[0] = CALDERA_BOOT_STATUS; assert(caldera_syscall(p, CALDERA_SYS_BOOTSLOT, g, &nb) == CALDERA_E_NOSYS);
+        p->flags = saved;
+    }
+    {   /* INSTALL: erasing a disk needs its own right; arguments are validated before the kernel acts */
+        caldera_sys_ops io = OPS; io.install = f_install; UINT64 ua = CALDERA_USER_TOP - 512; UINT64 g[6] = { CALDERA_INSTALL_LIST, 0, ua }; UINT32 saved = p->flags;
+        p->flags = saved & ~CALDERA_CAP_INSTALL; assert(caldera_syscall(p, CALDERA_SYS_INSTALL, g, &io) == CALDERA_E_PERM && in_calls == 0);
+        g[0] = CALDERA_INSTALL_START; g[1] = 0; assert(caldera_syscall(p, CALDERA_SYS_INSTALL, g, &io) == CALDERA_E_PERM && in_calls == 0);      /* START is refused without the right too */
+        p->flags = saved | CALDERA_CAP_INSTALL; in_ret = 0; g[0] = CALDERA_INSTALL_LIST;
+        assert(caldera_syscall(p, CALDERA_SYS_INSTALL, g, &io) == 0 && in_calls == 1 && in_op == CALDERA_INSTALL_LIST);
+        { caldera_install_disks d; assert(caldera_process_copy_in(p, &d, ua, sizeof d) && d.count == 1 && d.disk[0].index == 7 && d.disk[0].mib == 128 && d.disk[0].sectors == 262144); }
+        g[2] = 0x48000000ULL; assert(caldera_syscall(p, CALDERA_SYS_INSTALL, g, &io) == CALDERA_E_FAULT && in_calls == 1);                    /* a kernel pointer for the answer */
+        g[2] = CALDERA_USER_TOP - 8; assert(caldera_syscall(p, CALDERA_SYS_INSTALL, g, &io) == CALDERA_E_FAULT);                              /* the whole structure must fit */
+        g[0] = CALDERA_INSTALL_START; g[1] = 2; in_ret = 0; assert(caldera_syscall(p, CALDERA_SYS_INSTALL, g, &io) == 0 && in_op == CALDERA_INSTALL_START && in_arg == 2);
+        g[1] = CALDERA_INSTALL_MAX_DISKS; { int c = in_calls; assert(caldera_syscall(p, CALDERA_SYS_INSTALL, g, &io) == CALDERA_E_INVAL && in_calls == c); }       /* an index outside the list */
+        g[1] = 1; in_ret = CALDERA_E_AGAIN; assert(caldera_syscall(p, CALDERA_SYS_INSTALL, g, &io) == CALDERA_E_AGAIN);                       /* the kernel's refusal is passed on */
+        g[0] = CALDERA_INSTALL_STATUS; g[2] = ua + 128; in_ret = 0; assert(caldera_syscall(p, CALDERA_SYS_INSTALL, g, &io) == 0 && in_op == CALDERA_INSTALL_STATUS);
+        { caldera_install_status st; assert(caldera_process_copy_in(p, &st, ua + 128, sizeof st) && st.state == 1 && st.stage == 6 && st.files == 12 && st.dirs == 3 && st.bytes == 4096 && st.error == -6 && st.failed[0] == '/'); }
+        { int c = in_calls; g[2] = 0x48000000ULL; assert(caldera_syscall(p, CALDERA_SYS_INSTALL, g, &io) == CALDERA_E_FAULT && in_calls == c); }       /* refused before the kernel acts */
+        g[2] = ua + 128; in_ret = CALDERA_E_IO; assert(caldera_syscall(p, CALDERA_SYS_INSTALL, g, &io) == CALDERA_E_IO);                          /* a kernel error is returned as it is, and nothing is copied out */
+        g[0] = CALDERA_INSTALL_LIST; g[2] = ua; assert(caldera_syscall(p, CALDERA_SYS_INSTALL, g, &io) == CALDERA_E_IO); in_ret = 0;
+        g[0] = 9; assert(caldera_syscall(p, CALDERA_SYS_INSTALL, g, &io) == CALDERA_E_INVAL);
+        caldera_sys_ops no = OPS; no.install = 0; g[0] = CALDERA_INSTALL_LIST; g[2] = ua; assert(caldera_syscall(p, CALDERA_SYS_INSTALL, g, &no) == CALDERA_E_NOSYS);
         p->flags = saved;
     }
     {   /* poll: validation, immediate answers, timeouts and waiting for a pipe */

@@ -682,6 +682,24 @@ static INT64 syscall_inner(caldera_process *p, UINT64 nr, const UINT64 a[6], con
         }
         return CALDERA_E_INVAL;
     }
+    case CALDERA_SYS_INSTALL: {
+        if (!(p->flags & CALDERA_CAP_INSTALL)) return CALDERA_E_PERM;
+        if (!ops->install) return CALDERA_E_NOSYS;
+        if (a[0] == CALDERA_INSTALL_LIST) {
+            if (!user_range(p, a[2], sizeof(caldera_install_disks), 1)) return CALDERA_E_FAULT;
+            caldera_install_disks d; for (UINT32 i = 0; i < sizeof d; ++i) ((UINT8 *)&d)[i] = 0;
+            INT64 r = ops->install(p, CALDERA_INSTALL_LIST, &d, 0); if (r < 0) return r;
+            return caldera_process_copy_out(p, a[2], &d, sizeof d) ? 0 : CALDERA_E_FAULT;
+        }
+        if (a[0] == CALDERA_INSTALL_START) { if (a[1] >= CALDERA_INSTALL_MAX_DISKS) return CALDERA_E_INVAL; return ops->install(p, CALDERA_INSTALL_START, 0, a[1]); }
+        if (a[0] == CALDERA_INSTALL_STATUS) {
+            if (!user_range(p, a[2], sizeof(caldera_install_status), 1)) return CALDERA_E_FAULT;
+            caldera_install_status st; for (UINT32 i = 0; i < sizeof st; ++i) ((UINT8 *)&st)[i] = 0;
+            INT64 r = ops->install(p, CALDERA_INSTALL_STATUS, &st, 0); if (r < 0) return r;
+            return caldera_process_copy_out(p, a[2], &st, sizeof st) ? 0 : CALDERA_E_FAULT;
+        }
+        return CALDERA_E_INVAL;
+    }
     case CALDERA_SYS_RENAME:
         return ops->vfs ? file_syscall(p, nr, a, ops) : CALDERA_E_NOSYS;
     case CALDERA_SYS_SYSINFO: {

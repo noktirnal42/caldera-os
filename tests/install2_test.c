@@ -42,9 +42,11 @@ static void compare(caldera_fat *a, caldera_fat *b, const char *path) {
     free(la); free(lb);
 }
 static void save(const char *dirp, const char *name, const UINT8 *mem, UINT64 sectors) { char p[512]; snprintf(p, sizeof p, "%s/%s", dirp, name); FILE *f = fopen(p, "wb"); assert(f && fwrite(mem, 512, sectors, f) == sectors); fclose(f); }
+static caldera_install_work work;
+static int skip_it(const char *p) { return !strcmp(p, "/ETC/Skip Me.cfg") || !strcmp(p, "/DATA/Deep Folder"); }
 int main(int argc, char **argv) {
     assert(argc == 2);
-    static caldera_install_work work; static UINT8 *check; check = malloc(1u << 20);
+    static UINT8 *check; check = malloc(1u << 20);
     /* ---- the running system ---- */
     mdisk dsrc_esp, dsrc_sys; caldera_blockdev bsrc_esp, bsrc_sys; static caldera_fat fesp, fsys;
     mk_volume(&dsrc_esp, &bsrc_esp, &fesp, 40u * 2048, "CALDERA ESP"); mk_volume(&dsrc_sys, &bsrc_sys, &fsys, 90u * 2048, "CALDERAFS");
@@ -96,6 +98,15 @@ int main(int argc, char **argv) {
       memset(dt.mem, 0xAA, total * 512); assert(caldera_install_system(&tgt, dg, eg, sg, 1, 2, &bad_esp, &fsys, &work, check, 1u << 20, &rep) == INST_E_DEEP && rep.stage == 5 && !strcmp(rep.failed, "/D1/D2/D3/D4/D5/D6"));
       memset(dt.mem, 0xAA, total * 512); assert(caldera_install_system(&tgt, dg, eg, sg, 1, 2, &fesp, &bad_sys, &work, check, 1u << 20, &rep) == INST_E_DEEP && rep.stage == 6);
       free(bs1.mem); free(bs2.mem); }
+    /* a skip hook leaves a file and a whole folder out (the installed system must not carry the marker that starts the installer) */
+    { mdisk dk1, dk2; caldera_blockdev bk1, bk2; static caldera_fat sk1, tk1; UINT32 f = 0, dd = 0; UINT64 by = 0; caldera_fat_info fi;
+      mk_volume(&dk1, &bk1, &sk1, 40u * 2048, "SKS"); mk_volume(&dk2, &bk2, &tk1, 40u * 2048, "SKD");
+      dir(&sk1, "/ETC", 0); dir(&sk1, "/DATA", 0); dir(&sk1, "/DATA/Deep Folder", 0); put(&sk1, "/ETC/Skip Me.cfg", 4, 1796002010); put(&sk1, "/ETC/keep.cfg", 5, 1796002020); put(&sk1, "/DATA/Deep Folder/x.txt", 6, 1796002030); put(&sk1, "/DATA/y.txt", 7, 1796002040);
+      work.skip = skip_it; assert(caldera_install_copy_tree(&sk1, &tk1, "/", &work, 0, &f, &dd, &by, &rep) == INST_OK); work.skip = 0;
+      assert(f == 2 && dd == 2 && by == 12);                                                                                                  /* ETC, DATA and the two files that were kept */
+      assert(caldera_fat_stat(&tk1, "/ETC/keep.cfg", &fi) == FAT_OK && caldera_fat_stat(&tk1, "/DATA/y.txt", &fi) == FAT_OK);
+      assert(caldera_fat_stat(&tk1, "/ETC/Skip Me.cfg", &fi) == FAT_E_NOTFOUND && caldera_fat_stat(&tk1, "/DATA/Deep Folder", &fi) == FAT_E_NOTFOUND && caldera_fat_stat(&tk1, "/DATA/Deep Folder/x.txt", &fi) == FAT_E_NOTFOUND);
+      free(dk1.mem); free(dk2.mem); }
     /* limits of the tree copy, on small source volumes */
     { mdisk d1, d2; caldera_blockdev b1, b2; static caldera_fat s1, t1; UINT32 f = 0, dd = 0; UINT64 by = 0;
       mk_volume(&d1, &b1, &s1, 40u * 2048, "SRC"); mk_volume(&d2, &b2, &t1, 40u * 2048, "DST");

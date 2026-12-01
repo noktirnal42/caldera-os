@@ -16,7 +16,9 @@ int caldera_esp_stage(const void *kernel, UINT32 len, unsigned tries, char *slot
 int caldera_esp_stage_loader(const void *img, UINT32 len);
 int caldera_esp_confirm(char running_slot);                   /* 1 if the config changed (the trial became active) */
 void caldera_esp_shutdown(void);
-struct caldera_fat; struct caldera_fat *caldera_esp_fs(void);          /* the mounted EFI System Partition (for the installer to copy from), or 0 */
+struct caldera_fat; struct caldera_fat *caldera_esp_fs(void);
+#include "../../gpt.h"
+const caldera_blockdev *caldera_esp_disk(const caldera_gpt **table);   /* the whole ESP disk and its partition table (shared, request-at-a-time safe), or 0 if the ESP is not on a GPT disk */          /* the mounted EFI System Partition (for the installer to copy from), or 0 */
 /* What the loader told us. */
 void caldera_boot_set_slot(char slot, int trial);
 char caldera_boot_slot(void);

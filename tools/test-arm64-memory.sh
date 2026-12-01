@@ -45,6 +45,8 @@ python3 -I tools/gen_pkg_vectors.py build/pkg_vectors.txt 3000 1
 clang -std=c11 -Wall -Wextra -Werror -Wno-parentheses -fsanitize=address,undefined -fno-sanitize-recover=all -g -O1 tests/pkg_test.c kernel/pkg.c -o build/tests/pkg_test
 build/tests/pkg_test build/pkg_vectors.txt
 zsh tools/test-install-host.sh
+clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g -O1 -I kernel -I user tests/imodel_test.c user/imodel.c -o build/tests/imodel_test
+build/tests/imodel_test
 mkdir -p build/pngc && python3 -I tools/gen_png_corpus.py build/pngc 3 > /dev/null
 clang -std=c11 -Wall -Wextra -Werror -Wno-unused-variable -fsanitize=address,undefined -fno-sanitize-recover=all -g -O1 tests/pngr_test.c user/pngr.c user/inflate.c -o build/tests/pngr_test
 build/tests/pngr_test build/pngc

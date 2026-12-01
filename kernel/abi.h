@@ -49,6 +49,7 @@ enum {
     CALDERA_SYS_CONNECT6 = 45,    /* (fd, caldera_sockaddr6*) TCP over IPv6: connect and wait (the socket is a CALDERA_SOCK_TCP one; read, write and close work as for IPv4) */
     CALDERA_SYS_WINDOW = 40,      /* (op, a1, a2, a3) windows on the desktop; needs CALDERA_CAP_GUI. op 0 CREATE (a1: width, a2: height, a3: title string): returns a window id; op 1 PRESENT (a1: id, a2: width*height 32-bit 0xRRGGBB pixels): copy the picture in; op 2 EVENT (a1: id, a2: caldera_win_event*, a3: milliseconds to wait for one, 0 = do not wait, at most one minute): 1 if an event was returned, 0 if none, E_BADHANDLE if the window is gone (closed by the user); op 3 CLOSE (a1: id). */
     CALDERA_SYS_RENAME = 46,      /* (old*, new*, flags) move or rename a file or directory; `new` must not exist unless flags has CALDERA_RENAME_REPLACE (then an existing file is replaced; not atomic: the old target is removed first). Descriptors open on the object keep working. */
+    CALDERA_SYS_INSTALL = 48,     /* (op, arg, buf*) the installer; needs CALDERA_CAP_INSTALL. op 0 LIST (buf: caldera_install_disks): the blank, writable disks the system could be installed on. op 1 START (arg: a disk index from LIST): erase that disk and install the running system onto it in the background; E_AGAIN if one is running, E_INVAL if the disk is no longer a candidate. op 2 STATUS (buf: caldera_install_status): progress of the running or last installation. */
     CALDERA_SYS_SYSINFO = 47,     /* (op, arg, buf*) op 0 SYSINFO: fills caldera_sysinfo. op 1 PROCINFO: arg = index among the existing processes, fills caldera_procinfo, returns 1, or 0 past the end */
     CALDERA_SYS_KILL = 33         /* (pid) end a running child of the caller; wait() then reports it as killed. E_NOCHILD if it is not one, E_AGAIN if it is inside the kernel doing work that cannot be abandoned (try again) */
 };
@@ -93,6 +94,7 @@ typedef struct { int32_t fd; int16_t events, revents; } caldera_pollfd;   /* a n
 #define CALDERA_CAP_TIME 16u      /* process flag: may set the wall clock */
 #define CALDERA_CAP_GUI 32u       /* process flag: may open windows on the desktop */
 #define CALDERA_CAP_SHELL 64u
+#define CALDERA_CAP_INSTALL 256u  /* process flag: may erase a blank disk and install the system on it (INSTALL) */
 #define CALDERA_CAP_SCREEN 128u   /* process flag: may read the screen's pixels (window ops SNAPSHOT and READ; no window needed) */     /* process flag: may be the desktop's top bar or dock (window roles BAR and DOCK) */
 #define CALDERA_WIN_CREATE 0u
 #define CALDERA_WIN_PRESENT 1u
@@ -163,9 +165,17 @@ typedef struct { uint64_t size; uint32_t is_dir, reserved; int64_t mtime, ctime;
 typedef struct { uint32_t size, is_dir; int64_t mtime; char name[256]; } caldera_user_dirent;
 #define CALDERA_RENAME_REPLACE 1u
 /* Version of this interface. It only grows by appending (new syscalls, new trailing struct fields, new flag bits); a program that checks
- * `abi_version >= N` for what it uses keeps working. 1 = syscalls 1-45; 2 = adds RENAME, SYSINFO, timestamps in stat/readdir. */
-#define CALDERA_ABI_VERSION 2u
-#define CALDERA_SYSCALL_MAX 47u                 /* the highest syscall number; tools/check-docs.py keeps docs and this in step with the enum above */
+ * `abi_version >= N` for what it uses keeps working. 1 = syscalls 1-45; 2 = adds RENAME, SYSINFO, timestamps in stat/readdir. 3 = adds INSTALL. */
+#define CALDERA_ABI_VERSION 3u
+#define CALDERA_SYSCALL_MAX 48u                 /* the highest syscall number; tools/check-docs.py keeps docs and this in step with the enum above */
+#define CALDERA_INSTALL_LIST 0
+#define CALDERA_INSTALL_START 1
+#define CALDERA_INSTALL_STATUS 2
+#define CALDERA_INSTALL_MAX_DISKS 4
+typedef struct { uint32_t index, mib; uint64_t sectors; } caldera_install_disk;
+typedef struct { uint32_t count, reserved; caldera_install_disk disk[CALDERA_INSTALL_MAX_DISKS]; } caldera_install_disks;
+/* state: 0 idle, 1 running, 2 done, 3 failed. stage: 1 layout, 2 partition table, 3 format, 4 mount, 5 copying the EFI System Partition, 6 copying the system volume, 7 checking. error/detail: the installer's and the driver's error numbers when failed; failed: the path being copied. */
+typedef struct { uint32_t state, stage; uint32_t files, dirs; uint64_t bytes; int32_t error, detail; char failed[64]; } caldera_install_status;
 #define CALDERA_SYSINFO_INFO 0
 #define CALDERA_SYSINFO_PROC 1
 typedef struct {

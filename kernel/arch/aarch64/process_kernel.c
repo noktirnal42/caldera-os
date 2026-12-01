@@ -4,6 +4,7 @@
 #include "rng_kernel.h"
 #include "esp.h"
 #include "clock.h"
+#include "installer.h"
 #include "process_kernel.h"
 #include "task.h"
 #include "mmu.h"
@@ -329,7 +330,8 @@ static int ops_procinfo(UINT32 index, caldera_procinfo *pi) {
     }
     return 0;
 }
-static caldera_sys_ops OPS = { ops_console, ops_block, ops_wake, ops_yield, ops_exit, ops_spawn, 0, ops_wait, ops_now, ops_sleep, ops_kill, 0, caldera_rng_syscall, ops_bootslot, ops_clock, ops_window, ops_sysinfo, ops_procinfo };
+static INT64 ops_install(caldera_process *p, UINT32 op, void *buf, UINT64 arg) { (void)p; return caldera_installer_syscall(op, buf, arg); }
+static caldera_sys_ops OPS = { ops_console, ops_block, ops_wake, ops_yield, ops_exit, ops_spawn, 0, ops_wait, ops_now, ops_sleep, ops_kill, 0, caldera_rng_syscall, ops_bootslot, ops_clock, ops_window, ops_sysinfo, ops_procinfo, ops_install };
 void caldera_exec_set_net(const caldera_net_ops *ops) { OPS.net = ops; }
 
 void caldera_user_init(void) {

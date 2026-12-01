@@ -117,6 +117,8 @@ typedef struct {
      * entry `index` among the processes that exist (any state) and returns 1, or 0 past the end. 0 callbacks: E_NOSYS. */
     void (*sysinfo)(caldera_sysinfo *out);
     int (*procinfo)(UINT32 index, caldera_procinfo *out);
+    /* The installer (needs CALDERA_CAP_INSTALL, checked by the caller): op as in CALDERA_SYS_INSTALL; `buf` is a kernel buffer (caldera_install_disks or caldera_install_status). 0 callback: E_NOSYS. */
+    INT64 (*install)(caldera_process *p, UINT32 op, void *buf, UINT64 arg);
 } caldera_sys_ops;
 
 /* Run one syscall for `p`. `args` are x0-x5. Returns the value for x0. */

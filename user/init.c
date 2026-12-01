@@ -376,7 +376,7 @@ int main(int argc, char **argv) {
         spawn_caps = CALDERA_CAP_SPAWN;
         run_capture("/BIN/SH.ELF", sh_r, q[0], out, sizeof out, &status); sys_close(q[0]);
         spawn_caps = 0;
-        check(!strcmp(out, "data\nst=1\nMVB.TXT\nMVB.TXT\n-\n1\nabi 2 (syscalls up to 47)\n"), "mv, ls -l, ps and sysinfo through the shell");
+        check(!strcmp(out, "data\nst=1\nMVB.TXT\nMVB.TXT\n-\n1\nabi 3 (syscalls up to 48)\n"), "mv, ls -l, ps and sysinfo through the shell");
         caldera_sysinfo si; check(sys_sysinfo(&si) == 0 && si.abi_version == CALDERA_ABI_VERSION && si.mem_total > 1000000 && si.mem_free < si.mem_total && si.procs_used >= 1 && si.uptime_ms > 0, "sysinfo");
         caldera_procinfo pi; int found = 0; for (uint64_t i = 0; sys_procinfo(i, &pi) == 1 && i < 64; ++i) if (!strcmp(pi.name, "INIT.ELF") || !strcmp(pi.name, "init.elf") || pi.pid == (uint32_t)sys_getpid()) { found = 1; check(pi.state == 1 && pi.mem_bytes > 0, "procinfo of init"); }
         check(found, "init is in the process list");

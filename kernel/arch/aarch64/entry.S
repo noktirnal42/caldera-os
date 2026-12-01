@@ -2,11 +2,30 @@
 .global _start
 _start:
     msr spsel, #1
-    ldr x1, =0x42140000
+    /* The image may be larger than an old loader reserved: the handoff must carry CALDERA_RESERVE_MAGIC (offset 152) and a ReserveEnd (offset 160) of at least 0x42240000, else say so and stop
+     * (the stack would sit in memory the firmware may hand to something else). Offsets are asserted in main.c. */
+    cbz x0, 9f
+    ldr w2, [x0, #152]
+    ldr w3, =0x32565352
+    cmp w2, w3
+    b.ne 9f
+    ldr x2, [x0, #160]
+    ldr x3, =0x42240000
+    cmp x2, x3
+    b.lo 9f
+    ldr x1, =0x42240000
     mov sp, x1
     bl kernel_main
 1:  wfi
     b 1b
+9:  ldr x1, =0x09000000                   /* QEMU virt's PL011; other machines see nothing but still stop */
+    adr x2, 8f
+7:  ldrb w3, [x2], #1
+    cbz w3, 1b
+    strb w3, [x1]
+    b 7b
+8:  .asciz "CALDERA ARM64: the boot loader reserved too little memory for this kernel: update the loader (BOOTAA64.EFI) first\r\n"
+    .balign 4
 
 .section .text.vectors,"ax"
 .align 11

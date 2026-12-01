@@ -80,3 +80,11 @@ int caldera_gpt_read(const caldera_blockdev *dev, caldera_gpt *out) {
     if (rb == GPT_OK) { out->used_backup = 1; return GPT_OK; }
     return r == GPT_E_NOT_GPT && rb == GPT_E_NOT_GPT ? GPT_E_NOT_GPT : GPT_E_CORRUPT;
 }
+
+static int is_esp(const caldera_gpt_partition *p) {
+    static const UINT8 ESP[16] = { 0x28, 0x73, 0x2A, 0xC1, 0x1F, 0xF8, 0xD2, 0x11, 0xBA, 0x4B, 0x00, 0xA0, 0xC9, 0x3E, 0xC9, 0x3B };   /* C12A7328-F81F-11D2-BA4B-00A0C93EC93B as stored */
+    for (int i = 0; i < 16; ++i) if (p->type_guid[i] != ESP[i]) return 0;
+    return 1;
+}
+int caldera_gpt_esp_index(const caldera_gpt *g) { if (!g || !g->count) return -1; for (UINT32 i = 0; i < g->count; ++i) if (is_esp(&g->parts[i])) return (int)i; return 0; }
+int caldera_gpt_system_index(const caldera_gpt *g) { if (!g || !g->count) return -1; for (UINT32 i = 0; i < g->count; ++i) if (!is_esp(&g->parts[i])) return (int)i; return 0; }

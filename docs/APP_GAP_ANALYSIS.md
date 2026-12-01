@@ -6,7 +6,7 @@ Status words: **exists** (works for its stated case, verified by the repo's test
 
 ## Summary (one page)
 
-**What Caldera is today.** A from-scratch ARM64 UEFI kernel with EL0 processes (47 syscalls, 6 capability flags), FAT32 + VFS, pipes/ptys/`poll`, an IPv4/IPv6 stack with TCP, TLS 1.3 client, signed A/B updates, a wall clock with time zones, a software compositor with a window-manager core, a user-space window protocol with shared-memory pictures, a widget toolkit, USB HID, a shell and about 40 command-line programs. **It has zero graphical applications.** The Vault, Field and Climate windows are static drawings inside the kernel; the only user-space GUI program is the `gdemo` test fixture.
+**What Caldera is today.** A from-scratch ARM64 UEFI kernel with EL0 processes (48 syscalls, 9 capability flags), FAT32 + VFS, pipes/ptys/`poll`, an IPv4/IPv6 stack with TCP, TLS 1.3 client, signed A/B updates, a wall clock with time zones, a software compositor with a window-manager core, a user-space window protocol with shared-memory pictures, a widget toolkit, USB HID, a shell and about 40 command-line programs. **It has zero graphical applications.** The Vault, Field and Climate windows are static drawings inside the kernel; the only user-space GUI program is the `gdemo` test fixture.
 
 **The inventory** (section 1) lists 169 items across 15 categories: 3 exist, 36 are partial, 130 are missing. 88 of them can be started now in C against the existing ABI (64 outright, 24 after a small named kernel/ABI addition); 81 must wait for a named blocker (B1 to B16, section 2.3). The blockers gating the most rows are: B13 (21), B1 (19), B9 (17), B4 (16), B2 (11).
 
@@ -630,7 +630,7 @@ How `docs/SWIFT_SUPPORT.md` frames it: user space only, C ABI imports, CalderaUI
 
 ### 5.3 Recommended sequence
 
-1. Now: define `libcaldera` as a header and static library of the 47 syscalls plus the toolkit, with a version number (P0/P1).
+1. Now: define `libcaldera` as a header and static library of the 48 syscalls plus the toolkit, with a version number (P0/P1).
 2. After P4: Lua-class VM and a Rust pilot daemon; toolchain spike for Embedded Swift as a hello-world app.
 3. After P6: decide native SDK versus WASM guests for third parties using the same manifest and capability model.
 4. After P9a/P5: CalderaUI and the full Swift runtime, only if the spike showed a viable path.

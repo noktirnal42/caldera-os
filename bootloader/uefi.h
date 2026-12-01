@@ -224,7 +224,11 @@ typedef struct {
     UINT32 TimerIntid, UartIntid;  /* GIC interrupt numbers: the EL1 physical timer (a PPI) and the serial port (an SPI) */
     UINT32 PlatSource, PlatPad;    /* 1 = from ACPI, 2 = from the device tree, 3 = both contributed */
     UINT64 GicdBase, GiccBase, GicrBase, GicrSize, UartBase;
+    UINT32 ReserveMagic, ReservePad;   /* CALDERA_RESERVE_MAGIC when ReserveEnd is valid: kernel/arch/aarch64/entry.S refuses to run (and says so) on a loader that reserved less */
+    UINT64 ReserveEnd;             /* the end of the memory the loader reserved for the kernel image, its bss and the boot stack, from 0x42000000 */
 } CALDERA_HANDOFF;
+#define CALDERA_RESERVE_MAGIC 0x32565352u    /* 'RSV2' */
+#define CALDERA_RESERVE_END 0x42240000ull    /* 2.25 MiB from 0x42000000: image + bss up to 0x42200000, then the 256 KiB boot stack */
 #define CALDERA_PLAT_MAGIC 0x54414C50u        /* 'PLAT' */
 
 static const EFI_GUID EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID = {

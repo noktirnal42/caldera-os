@@ -37,6 +37,8 @@ EXTRA[files]="$OUT/gfxcore.o $OUT/guilib.o $OUT/fmodel.o $OUT/timeutil.o"
 "$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic -Wall -Wextra -Werror -I kernel -I user -c user/emodel.c -o "$OUT/emodel.o"
 EXTRA[edit]="$OUT/gfxcore.o $OUT/guilib.o $OUT/emodel.o"
 "$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic -Wall -Wextra -Werror -I kernel -I user -c user/smodel.c -o "$OUT/smodel.o"
+"$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic -Wall -Wextra -Werror -I kernel -I user -c user/imodel.c -o "$OUT/imodel.o"
+EXTRA[install]="$OUT/gfxcore.o $OUT/guilib.o $OUT/imodel.o $OUT/fmodel.o"
 EXTRA[settings]="$OUT/gfxcore.o $OUT/guilib.o $OUT/smodel.o $OUT/fmodel.o $OUT/timeutil.o"
 "$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic -Wall -Wextra -Werror -I kernel -I user -c user/cmodel.c -o "$OUT/cmodel.o"
 EXTRA[calc]="$OUT/gfxcore.o $OUT/guilib.o $OUT/cmodel.o"
@@ -53,7 +55,7 @@ EXTRA[ls]="$OUT/timeutil.o"
 EXTRA[ntp]="$OUT/sntp.o $OUT/ntp_auth.o $OUT/sha256.o $OUT/sha512.o"
 EXTRA[tether]="$TETHER_OBJS"
 EXTRA[tetherd]="$TETHER_OBJS"
-for prog in ping ipcecho echo evil isolate spin hello init cat ls wc mkdir rm cp grep head pwd tail sort uniq touch mv tee find tr cut seq basename dirname sed sleep uptime diff nc host fetch httpd update random tether tetherd date ntp tz gdemo gbar term files edit settings calc mon shot view ping6 ps sysinfo pkg sh; do
+for prog in ping ipcecho echo evil isolate spin hello init cat ls wc mkdir rm cp grep head pwd tail sort uniq touch mv tee find tr cut seq basename dirname sed sleep uptime diff nc host fetch httpd update random tether tetherd date ntp tz gdemo gbar term files edit settings calc mon shot view ping6 ps sysinfo pkg install sh; do
   "$CC" -target aarch64-none-elf -ffreestanding -fno-stack-protector -fno-builtin -mgeneral-regs-only -O2 -fno-pic \
         -Wall -Wextra -Werror -Wframe-larger-than=5000 -I kernel -I user -c "user/$prog.c" -o "$OUT/$prog.o"
   ld.lld -m aarch64elf -nostdlib -z max-page-size=4096 -z common-page-size=4096 -T user/user.ld "$OUT/crt0.o" "$OUT/$prog.o" "$OUT/libc.o" ${=EXTRA[$prog]:-} -o "$OUT/$prog.elf"

@@ -15,6 +15,7 @@
 #include "../../fat.h"
 #include "../../gpt.h"
 #include "installer.h"
+#include "esp.h"
 
 static caldera_vinput devs[4];
 static unsigned ndevs, nusb, usb_base;
@@ -64,12 +65,17 @@ static int sess_wr(void *c, UINT64 s, UINT32 n, const void *b) { return caldera_
 static const void *sess_dev_ctx;
 static int mount_session_volume(caldera_pmm *pmm) {
     caldera_vbus_dev bbd;
+    {   /* an installed system: the system partition sits on the same disk as the ESP, whose driver is already running */
+        const caldera_gpt *t = 0; const caldera_blockdev *ed = caldera_esp_disk(&t);
+        if (ed && t && t->count >= 2) { int si = caldera_gpt_system_index(t);
+            if (si > 0 && caldera_blockdev_window(&sess_part, &sess_view, ed, t->parts[si].first_lba, t->parts[si].last_lba - t->parts[si].first_lba + 1) && caldera_fat_mount(&sess_fs, &sess_part) == FAT_OK) { sess_dev_ctx = 0; return 1; } }
+    }
     for (unsigned nth = 0; caldera_vbus_find(VIRTIO_ID_BLOCK, nth, &bbd); ++nth) {
         if (caldera_vblk_init(&sess_vb, bbd.ops, bbd.ctx, pmm) != VBLK_OK) continue;
         if (!caldera_disk_is_gpt(&sess_vb, (UINT8 *)(UINTN)sess_vb.dma + 512)) { caldera_vblk_shutdown(&sess_vb); continue; }
         sess_disk = (caldera_blockdev){ &sess_vb, sess_rd, sess_vb.read_only ? 0 : sess_wr, sess_vb.capacity };
         if (caldera_gpt_read(&sess_disk, &sess_gpt) == GPT_OK && sess_gpt.count >= 1 &&
-            caldera_blockdev_window(&sess_part, &sess_view, &sess_disk, sess_gpt.parts[0].first_lba, sess_gpt.parts[0].last_lba - sess_gpt.parts[0].first_lba + 1) && caldera_fat_mount(&sess_fs, &sess_part) == FAT_OK) { sess_dev_ctx = bbd.ctx; return 1; }
+            caldera_blockdev_window(&sess_part, &sess_view, &sess_disk, sess_gpt.parts[caldera_gpt_system_index(&sess_gpt)].first_lba, sess_gpt.parts[caldera_gpt_system_index(&sess_gpt)].last_lba - sess_gpt.parts[caldera_gpt_system_index(&sess_gpt)].first_lba + 1) && caldera_fat_mount(&sess_fs, &sess_part) == FAT_OK) { sess_dev_ctx = bbd.ctx; return 1; }
         caldera_vblk_shutdown(&sess_vb);
     }
     return 0;
@@ -205,7 +211,7 @@ int caldera_compositor_run(caldera_pmm *pmm, const CALDERA_HANDOFF *h, void (*lo
     { char buf[96]; unsigned i = 0; const char *p = "running at "; for (; *p; ++p) buf[i++] = *p; put_num(buf, &i, h->Width); buf[i++] = 'x'; put_num(buf, &i, h->Height); const char *q = ", input devices: "; for (; *q; ++q) buf[i++] = *q; put_num(buf, &i, ndevs + nusb); buf[i] = 0; log_line(buf, ""); }
     gui_pmm = pmm;
     if (mount_session_volume(pmm)) {
-        caldera_installer_run(pmm, &sess_fs, sess_dev_ctx, log_line);                             /* only if a disk marked as an install target is attached; before any program can touch the volume */
+        caldera_installer_run(pmm, &sess_fs, sess_dev_ctx, log_line); caldera_installer_attach(pmm, &sess_fs, sess_dev_ctx);                             /* only if a disk marked as an install target is attached; before any program can touch the volume */
         winsrv_init(&gui_srv, gui_alloc, gui_free); gui_srv.unmap = gui_unmap; caldera_comp_set_winsrv(&comp, &gui_srv); gui_active = 1;
         caldera_exec_set_volume(&sess_fs, pmm);
         log_line("desktop session: system disk mounted, programs may open windows", "");
@@ -241,6 +247,10 @@ int caldera_compositor_run(caldera_pmm *pmm, const CALDERA_HANDOFF *h, void (*lo
         if (caldera_fat_stat(&sess_fs, "/ETC/MON.ON", &gi) == FAT_OK) {
             INT64 gp = caldera_exec("/BIN/MON.ELF", 0, CALDERA_CAP_GUI | CALDERA_CAP_DEBUG);
             log_line(gp > 0 ? "started /BIN/MON.ELF" : "could not start /BIN/MON.ELF", "");
+        }
+        if (caldera_fat_stat(&sess_fs, "/ETC/INSTALL.ON", &gi) == FAT_OK) {
+            INT64 gp = caldera_exec("/BIN/INSTALL.ELF", 0, CALDERA_CAP_GUI | CALDERA_CAP_DEBUG | CALDERA_CAP_INSTALL);
+            log_line(gp > 0 ? "started /BIN/INSTALL.ELF" : "could not start /BIN/INSTALL.ELF", "");
         }
         if (caldera_fat_stat(&sess_fs, "/ETC/SHOT.ON", &gi) == FAT_OK) {                              /* take a screenshot after 4 seconds, for the test harness */
             static const char shot_args[] = { 's', 'h', 'o', 't', 0, '-', 'd', 0, '4', 0, '/', 'S', 'N', 'A', 'P', '.', 'P', 'N', 'G', 0 };

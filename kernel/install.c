@@ -32,11 +32,14 @@ int caldera_install_copy_tree(caldera_fat *src, caldera_fat *dst, const char *pa
     caldera_install_level *l = &w->lv[depth]; UINT32 done = 0;
     for (;;) {
         l->n = 0; l->skip = done;
+        if (w->enter) w->enter(w->hook_ctx);
         int lr = caldera_fat_list(src, path, collect, l);
+        if (w->leave) w->leave(w->hook_ctx);
         if (lr != FAT_OK) { scpy(r->failed, path); r->detail = lr; return INST_E_COPY; }
         for (UINT32 k = 0; k < l->n; ++k) {
             const caldera_install_ent *e = &l->e[k]; char child[CALDERA_INSTALL_PATH];
             if (join(child, sizeof child, path, e->name)) { scpy(r->failed, path); return INST_E_NAME; }
+            if (w->skip && w->skip(child)) continue;
             caldera_fat_set_time(dst, e->wdate ? caldera_fat_dos_to_unix(e->wdate, e->wtime) : 0);                    /* the copy keeps the source's modification time */
             if (e->is_dir) {
                 int m = caldera_fat_mkdir(dst, child); if (m != FAT_OK) { scpy(r->failed, child); r->detail = m; return INST_E_COPY; }
@@ -46,7 +49,9 @@ int caldera_install_copy_tree(caldera_fat *src, caldera_fat *dst, const char *pa
                 int m = caldera_fat_write_file(dst, child, "", 0); if (m != FAT_OK) { scpy(r->failed, child); r->detail = m; return INST_E_COPY; }
                 for (UINT64 off = 0; off < e->size; ) {
                     UINT32 got = 0, want = e->size - off > sizeof w->copy ? (UINT32)sizeof w->copy : (UINT32)(e->size - off);
-                    int rr = caldera_fat_read(src, child, off, w->copy, want, &got); if (rr != FAT_OK || got != want) { scpy(r->failed, child); r->detail = rr; return INST_E_COPY; }
+                    if (w->enter) w->enter(w->hook_ctx);
+                    int rr = caldera_fat_read(src, child, off, w->copy, want, &got);
+                    if (w->leave) w->leave(w->hook_ctx); if (rr != FAT_OK || got != want) { scpy(r->failed, child); r->detail = rr; return INST_E_COPY; }
                     UINT32 put = 0; rr = caldera_fat_write_at(dst, child, off, w->copy, got, &put); if (rr != FAT_OK || put != got) { scpy(r->failed, child); r->detail = rr; return INST_E_COPY; }
                     off += got;
                 }
@@ -71,16 +76,21 @@ int caldera_install_system(const caldera_blockdev *target, const UINT8 disk_guid
     for (int k = 0; k < 16; ++k) { p[0].type_guid[k] = ESP_TYPE[k]; p[0].unique_guid[k] = esp_guid[k]; p[1].type_guid[k] = SYS_TYPE[k]; p[1].unique_guid[k] = sys_guid[k]; }
     p[0].first_lba = r->esp_first; p[0].last_lba = r->esp_last; scpy(p[0].name, "CALDERA ESP");
     p[1].first_lba = r->sys_first; p[1].last_lba = r->sys_last; scpy(p[1].name, "Caldera system");
+    r->stage = 2;
     int g = caldera_gpt_format(target, disk_guid, p, 2, w->gpt); if (g != GPTW_OK) return fail(r, 2, INST_E_GPT, g);
     const UINT64 first[2] = { r->esp_first, r->sys_first }, last[2] = { r->esp_last, r->sys_last }; const char *label[2] = { "CALDERA ESP", "CALDERAFS" }; const UINT32 vid[2] = { esp_volume_id, sys_volume_id };
+    r->stage = 3;
     for (int i = 0; i < 2; ++i) {
         if (!caldera_blockdev_window(&w->part[i], &w->view[i], target, first[i], last[i] - first[i] + 1)) return fail(r, 3, INST_E_FORMAT, i);
         int f = caldera_fat32_format(&w->part[i], (UINT32)first[i], label[i], vid[i], w->fmt); if (f != FATFMT_OK) return fail(r, 3, INST_E_FORMAT, f);
         int m = caldera_fat_mount(&w->dst[i], &w->part[i]); if (m != FAT_OK) return fail(r, 4, INST_E_MOUNT, m);
     }
+    r->stage = 5;
     if (src_esp) { int c = caldera_install_copy_tree(src_esp, &w->dst[0], "/", w, 0, &r->files[0], &r->dirs[0], &r->bytes[0], r); if (c != INST_OK) { r->stage = 5; return c; } }
     else { caldera_fat_mkdir(&w->dst[0], "/EFI"); caldera_fat_mkdir(&w->dst[0], "/EFI/BOOT"); caldera_fat_mkdir(&w->dst[0], "/EFI/CALDERA"); }
+    r->stage = 6;
     { int c = caldera_install_copy_tree(src_sys, &w->dst[1], "/", w, 0, &r->files[1], &r->dirs[1], &r->bytes[1], r); if (c != INST_OK) { r->stage = 6; return c; } }
+    r->stage = 7;
     for (int i = 0; i < 2; ++i) { caldera_fat_report fr; int c = caldera_fat_check(&w->dst[i], check, check_bytes, &fr); if (c != FAT_OK) return fail(r, 7, INST_E_CHECK, c); }
     return INST_OK;
 }

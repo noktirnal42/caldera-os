@@ -19,12 +19,14 @@ typedef struct {
     UINT8 gpt[CALDERA_GPTW_SCRATCH]; UINT8 fmt[CALDERA_FATFMT_SCRATCH]; UINT8 copy[32768];
     caldera_install_level lv[CALDERA_INSTALL_DEPTH];
     caldera_fat dst[2]; caldera_blockdev part[2]; caldera_blockview view[2];
+    int (*skip)(const char *path);                                     /* optional: return 1 to leave a path (a file or a whole folder) out of the copy */
+    void (*enter)(void *); void (*leave)(void *); void *hook_ctx;     /* optional: called around every read of a SOURCE volume, which other users of the volume may be using (the kernel masks interrupts) */
 } caldera_install_work;                                           /* the caller provides this much memory (about 90 KB) */
 typedef struct {
     UINT64 esp_first, esp_last, sys_first, sys_last;              /* the partitions, in sectors */
     UINT32 files[2], dirs[2]; UINT64 bytes[2];                    /* copied to the ESP [0] and the system volume [1] */
     char failed[CALDERA_INSTALL_PATH];                                             /* the path being copied when something failed */
-    int stage;                                                    /* 1 layout, 2 GPT, 3 format, 4 mount, 5 copy ESP, 6 copy system, 7 check */
+    volatile int stage;                                           /* updated live; 1 layout, 2 GPT, 3 format, 4 mount, 5 copy ESP, 6 copy system, 7 check */
     int detail;                                                   /* the underlying driver's error code */
 } caldera_install_report;
 /* Where the two partitions go on a disk of `total` sectors: 1 MiB aligned, the ESP first. INST_OK or INST_E_SMALL. */

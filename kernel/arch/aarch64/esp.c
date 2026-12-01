@@ -6,21 +6,26 @@
 #include "../../fat.h"
 #include "../../gpt.h"
 #include "../../crypto/sha256.h"
+#include "task.h"
 
 #define CFG_PATH "/EFI/CALDERA/BOOT.CFG"
 static caldera_vpci vpci; static caldera_vblk vb; static caldera_blockdev disk, part; static caldera_blockview view; static caldera_fat fs;
+static caldera_gpt esp_gpt; static int have_gpt;
 static int ready, writable, last_stage; static unsigned seen_devices;
 int caldera_esp_stage_reached(void) { return last_stage; }
 unsigned caldera_esp_pci_devices(void) { return seen_devices; } static char running = 'A'; static int running_trial;
 
-static int bd_read(void *ctx, UINT64 s, UINT32 n, void *b) { return caldera_vblk_read(ctx, s, n, b); }
-static int bd_write(void *ctx, UINT64 s, UINT32 n, const void *b) { return caldera_vblk_write(ctx, s, n, b); }
+/* The ESP's disk can also hold the system volume (an installed disk: ESP + system partition on one device), so two users share this one driver instance. The driver takes one request at a time and says
+ * VBLK_E_BUSY to a second one; both callbacks wait their turn (yielding to the task that has the device) instead of failing. */
+static int bd_read(void *ctx, UINT64 s, UINT32 n, void *b) { int r; for (UINT32 i = 0; i < 200000; ++i) { r = caldera_vblk_read(ctx, s, n, b); if (r != VBLK_E_BUSY) return r; caldera_task_yield(); } return r; }
+static int bd_write(void *ctx, UINT64 s, UINT32 n, const void *b) { int r; for (UINT32 i = 0; i < 200000; ++i) { r = caldera_vblk_write(ctx, s, n, b); if (r != VBLK_E_BUSY) return r; caldera_task_yield(); } return r; }
 
 void caldera_boot_set_slot(char slot, int trial) { running = slot == 'B' ? 'B' : 'A'; running_trial = trial; }
 char caldera_boot_slot(void) { return running; }
 int caldera_boot_is_trial(void) { return running_trial; }
 int caldera_esp_available(void) { return ready && writable; }
 caldera_fat *caldera_esp_fs(void) { return ready ? &fs : 0; }
+const caldera_blockdev *caldera_esp_disk(const caldera_gpt **table) { if (!ready || !have_gpt) return 0; if (table) *table = &esp_gpt; return &disk; }
 
 int caldera_esp_init(caldera_pmm *pmm, UINT64 ecam_base, UINT64 ecam_size) {
     ready = 0;
@@ -36,10 +41,10 @@ int caldera_esp_init(caldera_pmm *pmm, UINT64 ecam_base, UINT64 ecam_size) {
     if (caldera_vblk_init(&vb, &CALDERA_VPCI_OPS, &vpci, pmm) != VBLK_OK) return 0;
     last_stage = 5;
     disk = (caldera_blockdev){ &vb, bd_read, vb.read_only ? 0 : bd_write, vb.capacity };
-    caldera_gpt gpt;
-    const caldera_blockdev *dev = &disk;
-    if (caldera_gpt_read(&disk, &gpt) == GPT_OK && gpt.count >= 1) {                         /* a GPT disk: the first partition is the ESP */
-        if (!caldera_blockdev_window(&part, &view, &disk, gpt.parts[0].first_lba, gpt.parts[0].last_lba - gpt.parts[0].first_lba + 1)) return 0;
+    const caldera_blockdev *dev = &disk; have_gpt = 0;
+    if (caldera_gpt_read(&disk, &esp_gpt) == GPT_OK && esp_gpt.count >= 1) {                  /* a GPT disk: the partition of the ESP type is the ESP (the first partition in older images) */
+        have_gpt = 1; int ei = caldera_gpt_esp_index(&esp_gpt);
+        if (!caldera_blockdev_window(&part, &view, &disk, esp_gpt.parts[ei].first_lba, esp_gpt.parts[ei].last_lba - esp_gpt.parts[ei].first_lba + 1)) return 0;
         dev = &part;
     }                                                                                         /* else: a bare FAT volume (a superfloppy image) */
     if (caldera_fat_mount(&fs, dev) != FAT_OK) return 0;

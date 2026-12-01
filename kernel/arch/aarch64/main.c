@@ -46,6 +46,7 @@ static void hex64(UINT64 n) {
 
 extern char caldera_vectors[];
 static CALDERA_HANDOFF boot_info;
+_Static_assert(__builtin_offsetof(CALDERA_HANDOFF, ReserveMagic) == 152 && __builtin_offsetof(CALDERA_HANDOFF, ReserveEnd) == 160, "entry.S reads these handoff offsets");
 
 static volatile UINT32 fault_expected;
 static volatile UINT64 fault_esr, fault_far;

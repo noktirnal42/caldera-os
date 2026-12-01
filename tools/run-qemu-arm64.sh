@@ -21,6 +21,8 @@ if [[ -f "$OUT/virtio-rw.img" && -f "$OUT/virtio-ro.img" ]]; then
                   -device virtio-blk-device,drive=vfs)
   fi
 fi
+# CALDERA_STANDALONE=1: no test disks and no separate system disk: the machine has only the boot disk (CALDERA_ESP_IMAGE), as after an installation (tools/test-install-boot.sh)
+[[ -n "${CALDERA_STANDALONE:-}" ]] && VIRTIO_ARGS=()
 # A virtio network device on QEMU's user-mode network (guest 10.0.2.15, gateway and host 10.0.2.2, DNS 10.0.2.3).
 # CALDERA_HOSTFWD=HOSTPORT forwards 127.0.0.1:HOSTPORT on the host to port 8080 of the guest (for the web-server test).
 NETDEV=user,id=vnet0

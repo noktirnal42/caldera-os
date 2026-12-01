@@ -108,8 +108,8 @@ static EFI_STATUS load_kernel(CHAR16 *path, const UINT8 *want_hash, EFI_PHYSICAL
 #endif
 
 #ifdef CALDERA_ARM64
-    /* Reserve kernel image, zeroed BSS and a dedicated early stack: 1.25 MiB from 0x42000000. */
-    UINTN pages = 320;
+    /* Reserve kernel image, zeroed BSS and a dedicated early stack: 2.25 MiB from 0x42000000. */
+    UINTN pages = (CALDERA_RESERVE_END - 0x42000000ull) / 0x1000;
 #else
     UINTN pages = (bytes_read + 0xFFF) / 0x1000;
 #endif
@@ -263,6 +263,7 @@ EFI_STATUS efi_main(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *system_table) {
         handoff.PixelFormat = graphics->Mode->Info->PixelFormat;
     }
 
+    handoff.ReserveMagic = CALDERA_RESERVE_MAGIC; handoff.ReserveEnd = CALDERA_RESERVE_END;
     handoff.BootSlot = (UINT32)(unsigned char)slot; handoff.BootTrial = trial ? 1u : 0u;
     status = exit_boot_services(&handoff);
     if (failed(status)) {
