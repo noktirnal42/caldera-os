@@ -52,7 +52,7 @@ Everything below runs only on QEMU's ARM64 `virt` machine today. Nothing has run
 |---|---|---|
 | virtio: block, net, rng, input | Done | gpu, sound, console not started |
 | PCIe enumeration, MSI | Partial (QEMU) | ECAM enumeration, BARs, capabilities and a virtio-PCI transport work (`pci.c`, `virtio_pci.c`); fixed QEMU ECAM address, no MSI, no bridges | |
-| USB (xHCI, hubs, HID, mass storage, audio class) | Partial (QEMU only) | `kernel/arch/aarch64/xhci.c` + `kernel/usb_hid.c`: xHCI on PCI, root-port enumeration, HID keyboards, mice and absolute pointers (boot protocol / QEMU tablet layout) feeding the desktop; verified by `tools/test-usb.sh`. Missing: hubs, hot-plug, interrupts, other classes (mass storage, audio, printers), proper HID report-descriptor parsing, real-hardware DMA coherency, USB 3 (SuperSpeed) specifics |
+| USB (xHCI, hubs, HID, mass storage, audio class) | Partial (QEMU only) | `kernel/arch/aarch64/xhci.c` + `kernel/usb_hid.c`: xHCI on PCI, root-port enumeration, HID keyboards, mice and absolute pointers (boot protocol / QEMU tablet layout) feeding the desktop; verified by `tools/test-usb.sh`. Mass storage (bulk-only transport, SCSI READ/WRITE(10)) works for one 512-byte-sector device (`tools/test-usb-storage.sh`). Missing: hubs, hot-plug, interrupts, user-space access to the stick, UAS, other classes (audio, printers), proper HID report-descriptor parsing, real-hardware DMA coherency, USB 3 (SuperSpeed) specifics |
 | Graphics: framebuffer only | Partial | no GPU acceleration, no 3D, no video decode, no mode setting |
 | Audio, camera, touch, sensors, battery, backlight | Not started | |
 | Printers and scanners (IPP/eSCL for the OfficeJet Pro 8025e) | Not started | needs HTTP (this step), mDNS, raster rendering |

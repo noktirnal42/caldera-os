@@ -1,6 +1,7 @@
 #include "compositor_task.h"
 #include "virtio_input.h"
 #include "xhci.h"
+#include "../../crypto/sha256.h"
 #include "task.h"
 #include "clock.h"
 #include "../../input_core.h"
@@ -67,6 +68,28 @@ static void log_line(const char *a, const char *b) {
 
 static void usb_log(const char *s) { log_line(s, ""); }
 static void usb_emit(void *c, unsigned d, unsigned t, unsigned code, int v) { (void)c; input_feed(&input, d, t, code, v); }
+/* USB mass storage: mount the stick's FAT file system, report what is on it, and prove writing works by adding a file (tools/test-usb-storage.sh checks the image afterwards). */
+static int usb_rd(void *c, UINT64 s, UINT32 n, void *b) { (void)c; return caldera_usb_msc_read(s, n, b); }
+static int usb_wr(void *c, UINT64 s, UINT32 n, const void *b) { (void)c; return caldera_usb_msc_write(s, n, b); }
+static void usb_storage_report(void) {
+    static caldera_blockdev disk; static caldera_fat fs; static char text[64];
+    disk = (caldera_blockdev){ 0, usb_rd, usb_wr, caldera_usb_msc_sectors() };
+    char num[24]; unsigned i = 0; put_num(num, &i, disk.sectors); num[i] = 0; log_line("USB storage: sectors ", num);
+    if (caldera_fat_mount(&fs, &disk) != FAT_OK) { log_line("USB storage: no FAT file system on the device", ""); return; }
+    UINT32 got = 0; int r = caldera_fat_read(&fs, "/USB.TXT", 0, text, sizeof text - 1, &got);
+    if (r == FAT_OK) { text[got] = 0; for (UINT32 k = 0; k < got; ++k) if (text[k] == '\n' || text[k] == '\r') text[k] = 0; log_line("USB storage: /USB.TXT says: ", text); } else log_line("USB storage: /USB.TXT not found", "");
+    { caldera_fat_info bi;                                                                           /* a big file: many multi-sector transfers; the kernel's SHA-256 of it is logged for the host to compare */
+      if (caldera_fat_stat(&fs, "/BIG.BIN", &bi) == FAT_OK) {
+          static UINT8 blk[4096]; caldera_sha256_ctx sc; caldera_sha256_init(&sc); UINT64 off = 0; int ok = 1;
+          while (off < bi.size) { UINT32 g = 0, want = bi.size - off < sizeof blk ? (UINT32)(bi.size - off) : (UINT32)sizeof blk; if (caldera_fat_read(&fs, "/BIG.BIN", off, blk, want, &g) != FAT_OK || g != want) { ok = 0; break; } caldera_sha256_update(&sc, blk, g); off += g; }
+          UINT8 dg[32]; caldera_sha256_final(&sc, dg); char hx[65]; caldera_sha256_hex(dg, hx);
+          log_line(ok ? "USB storage: /BIG.BIN sha256 " : "USB storage: reading /BIG.BIN failed ", hx);
+      } }
+    { static UINT8 big[70000]; for (UINT32 k = 0; k < sizeof big; ++k) big[k] = (UINT8)(k * 13 + (k >> 8) * 7 + 5);
+      log_line(caldera_fat_write_file(&fs, "/OUT.BIN", big, sizeof big) == FAT_OK ? "USB storage: wrote /OUT.BIN (70000 bytes)" : "USB storage: writing /OUT.BIN failed", ""); }
+    static const char msg[] = "written by the Caldera kernel through USB mass storage\n";
+    log_line(caldera_fat_write_file(&fs, "/CALDERA.TXT", msg, sizeof msg - 1) == FAT_OK ? "USB storage: wrote /CALDERA.TXT" : "USB storage: writing /CALDERA.TXT failed", "");
+}
 static void copy_words(volatile uint32_t *dst, const volatile uint32_t *src, UINT64 n) { for (UINT64 i = 0; i < n; ++i) dst[i] = src[i]; }
 static void copy_rect(const caldera_surface *dst, const caldera_surface *src, int x, int y, int w, int h) {
     for (int r = 0; r < h; ++r) copy_words(dst->px + (UINT64)(y + r) * dst->stride + x, src->px + (UINT64)(y + r) * src->stride + x, (UINT64)w);
@@ -145,6 +168,7 @@ int caldera_compositor_run(caldera_pmm *pmm, const CALDERA_HANDOFF *h, void (*lo
         ++ndevs;
     }
     usb_base = ndevs; nusb = (unsigned)caldera_usb_init(pmm, usb_log);
+    if (caldera_usb_msc_present()) usb_storage_report();
     if (!ndevs && !nusb) return 0;
     UINT64 pages = (words * 4 + 4095) / 4096;
     UINT64 bgmem = caldera_pmm_alloc_contiguous(pmm, pages), backmem = caldera_pmm_alloc_contiguous(pmm, pages);

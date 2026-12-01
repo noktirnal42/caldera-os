@@ -10,6 +10,11 @@
 typedef void (*caldera_usb_emit)(void *ctx, unsigned device, unsigned type, unsigned code, int value);
 int caldera_usb_init(caldera_pmm *pmm, void (*log)(const char *));    /* the number of HID devices ready (0 if there is no controller or nothing HID attached) */
 void caldera_usb_poll(caldera_usb_emit emit, void *ctx, unsigned device_base);   /* drain finished reports; device numbers passed to emit are device_base + index */
+/* USB mass storage (bulk-only transport, SCSI read/write 10, 512-byte sectors): the first such device found. Calls return 0 on success. */
+int caldera_usb_msc_present(void);
+UINT64 caldera_usb_msc_sectors(void);
+int caldera_usb_msc_read(UINT64 lba, UINT32 count, void *buffer);
+int caldera_usb_msc_write(UINT64 lba, UINT32 count, const void *buffer);
 const char *caldera_usb_name(unsigned index);                          /* "keyboard", "mouse" or "tablet" */
 int caldera_usb_is_absolute(unsigned index);
 #endif

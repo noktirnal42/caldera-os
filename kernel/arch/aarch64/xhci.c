@@ -12,6 +12,9 @@ static caldera_pmm *pm; static void (*logf)(const char *);
 static UINT8 *arena; static UINT64 arena_phys, arena_used, arena_size;
 static UINT64 *dcbaa; static ring_t cmd; static trb_t *evr; static UINT64 evr_phys; static UINT32 ev_deq, ev_cycle;
 static udev_t dev[CALDERA_USB_MAX_HID]; static unsigned ndev;
+/* a USB mass storage device (bulk-only transport, SCSI transparent command set): one at most */
+static struct { int ok; UINT8 slot; UINT32 in_dci, out_dci, mps, tag, sector_size; ring_t in_ring, out_ring; UINT8 *buf; UINT64 buf_phys, sectors; } msc;
+#define MSC_BUF 65536u
 /* Finished reports from ALL devices in the order they completed: a mouse button release must not be overtaken by a later tablet move. */
 static struct { UINT8 dev, slot, code; } fifo[128]; static UINT32 fifo_head, fifo_count;
 static int cmd_done, cmd_code, cmd_slot, xfer_done, xfer_code;
@@ -42,7 +45,7 @@ static void dispatch(const trb_t *e) {
     if (type == 33) { cmd_code = (int)(e->status >> 24); cmd_slot = (int)((e->control >> 24) & 255); cmd_done = 1; }
     else if (type == 32) {
         UINT32 slot = (e->control >> 24) & 255, dci = (e->control >> 16) & 31; int code = (int)(e->status >> 24);
-        if (dci == 1) { xfer_code = code; xfer_done = 1; }
+        if (dci == 1 || (msc.ok && slot == msc.slot && (dci == msc.in_dci || dci == msc.out_dci))) { xfer_code = code; xfer_done = 1; }
         else for (unsigned i = 0; i < ndev; ++i) if (dev[i].ok && dev[i].slot == slot && dev[i].dci == dci) { udev_t *d = &dev[i]; UINT64 trb = ((UINT64)e->p1 << 32) | e->p0; UINT32 idx = (UINT32)((trb - d->intr.phys) / 16);
             if (idx < 15 && fifo_count < 128) { UINT32 at = (fifo_head + fifo_count++) % 128; fifo[at].dev = (UINT8)i; fifo[at].slot = (UINT8)idx; fifo[at].code = (UINT8)code; } }
     }
@@ -75,6 +78,46 @@ static int control_xfer(udev_t *d, UINT8 rt, UINT8 req, UINT16 val, UINT16 idx, 
     (void)buf; return xfer_code == 1 || xfer_code == 13 ? 0 : -2;
 }
 
+static int bulk_xfer(int in, UINT64 phys, UINT32 len) {
+    ring_t *r = in ? &msc.in_ring : &msc.out_ring; UINT32 dci = in ? msc.in_dci : msc.out_dci;
+    ring_push(r, (UINT32)phys, (UINT32)(phys >> 32), len, (1u << 10) | (1u << 5)); xfer_done = 0; ring_db(msc.slot, dci);
+    if (!wait_flag(&xfer_done, 3000)) return -1;
+    return xfer_code == 1 || xfer_code == 13 ? 0 : -2;
+}
+static void put_be32(UINT8 *p, UINT32 v) { p[0] = (UINT8)(v >> 24); p[1] = (UINT8)(v >> 16); p[2] = (UINT8)(v >> 8); p[3] = (UINT8)v; }
+/* One bulk-only transport command: the 31-byte command block wrapper, an optional data stage, the 13-byte status wrapper. 0 on success. */
+static int msc_command(const UINT8 *cdb, UINT32 cdb_len, int in, UINT32 data_len) {
+    UINT8 *cbw = msc.buf, *data = msc.buf + 64, *csw = msc.buf + 64 + MSC_BUF - 64;
+    for (int i = 0; i < 31; ++i) cbw[i] = 0;
+    cbw[0] = 'U'; cbw[1] = 'S'; cbw[2] = 'B'; cbw[3] = 'C'; UINT32 tag = ++msc.tag; cbw[4] = (UINT8)tag; cbw[5] = (UINT8)(tag >> 8); cbw[6] = (UINT8)(tag >> 16); cbw[7] = (UINT8)(tag >> 24);
+    cbw[8] = (UINT8)data_len; cbw[9] = (UINT8)(data_len >> 8); cbw[10] = (UINT8)(data_len >> 16); cbw[11] = (UINT8)(data_len >> 24); cbw[12] = in ? 0x80 : 0; cbw[14] = (UINT8)cdb_len;
+    for (UINT32 i = 0; i < cdb_len; ++i) cbw[15 + i] = cdb[i];
+    if (bulk_xfer(0, msc.buf_phys, 31)) return -1;
+    if (data_len && bulk_xfer(in, msc.buf_phys + 64, data_len)) return -2;
+    for (int i = 0; i < 13; ++i) csw[i] = 0;
+    if (bulk_xfer(1, msc.buf_phys + 64 + MSC_BUF - 64, 13)) return -3;
+    if (csw[0] != 'U' || csw[1] != 'S' || csw[2] != 'B' || csw[3] != 'S' || csw[4] != (UINT8)tag || csw[5] != (UINT8)(tag >> 8) || csw[12] != 0) return -4;
+    (void)data; return 0;
+}
+static int setup_msc(udev_t *d, int slot, UINT32 port, UINT32 speed, UINT8 cfgval, UINT32 ein, UINT32 eout, UINT32 min_, UINT32 mout, UINT64 in_phys, UINT8 *in_ctx) {
+    if (control_xfer(d, 0x00, 9, cfgval, 0, 0, 0, 0, 0)) return 0;                                      /* SET_CONFIGURATION */
+    msc.slot = (UINT8)slot; msc.in_dci = ein * 2 + 1; msc.out_dci = eout * 2; msc.mps = min_;
+    UINT64 ph; msc.buf = carve(MSC_BUF + 64, 4096, &ph); msc.buf_phys = ph; if (!msc.buf || !ring_new(&msc.in_ring, 16) || !ring_new(&msc.out_ring, 16)) return 0;
+    for (UINT32 i = 0; i < 33 * csz / 4; ++i) ((UINT32 *)in_ctx)[i] = 0;
+    UINT32 maxdci = msc.in_dci > msc.out_dci ? msc.in_dci : msc.out_dci;
+    UINT32 *ic = (UINT32 *)in_ctx; ic[1] = 1u | (1u << msc.in_dci) | (1u << msc.out_dci);
+    UINT32 *sc = (UINT32 *)(in_ctx + csz); sc[0] = (speed << 20) | (maxdci << 27); sc[1] = port << 16;
+    UINT32 *eo = (UINT32 *)(in_ctx + (1 + msc.out_dci) * csz); eo[1] = (3u << 1) | (2u << 3) | (mout << 16); eo[2] = (UINT32)msc.out_ring.phys | 1; eo[3] = (UINT32)(msc.out_ring.phys >> 32); eo[4] = 1024;
+    UINT32 *ei = (UINT32 *)(in_ctx + (1 + msc.in_dci) * csz); ei[1] = (3u << 1) | (6u << 3) | (min_ << 16); ei[2] = (UINT32)msc.in_ring.phys | 1; ei[3] = (UINT32)(msc.in_ring.phys >> 32); ei[4] = 1024;
+    if (command((UINT32)in_phys, (UINT32)(in_phys >> 32), (12u << 10) | ((UINT32)slot << 24), 0) != 1) { say("USB: configure endpoints failed (mass storage)", ""); return 0; }
+    msc.ok = 1;
+    UINT8 tur[6] = { 0, 0, 0, 0, 0, 0 }; int ready = 0; for (int i = 0; i < 10 && !ready; ++i) { ready = msc_command(tur, 6, 0, 0) == 0; if (!ready) delay_us(50000); }
+    UINT8 rc[10] = { 0x25 }; if (!ready || msc_command(rc, 10, 1, 8)) { msc.ok = 0; say("USB: mass storage device did not answer READ CAPACITY", ""); return 0; }
+    const UINT8 *c = msc.buf + 64; msc.sectors = (UINT64)(((UINT32)c[0] << 24 | (UINT32)c[1] << 16 | (UINT32)c[2] << 8 | c[3]) + 1ull); msc.sector_size = (UINT32)c[4] << 24 | (UINT32)c[5] << 16 | (UINT32)c[6] << 8 | c[7];
+    if (msc.sector_size != 512) { msc.ok = 0; say("USB: mass storage sector size is not 512: ignored", ""); return 0; }
+    say("USB: mass storage device ready", "");
+    return 1;
+}
 static int setup_device(UINT32 port, UINT32 speed) {
     if (ndev >= CALDERA_USB_MAX_HID) return 0;
     udev_t *d = &dev[ndev]; UINT64 ph; int slot = 0;
@@ -94,7 +137,16 @@ static int setup_device(UINT32 port, UINT32 speed) {
     if (control_xfer(d, 0x80, 6, 0x0200, 0, buf, bp, 9, 1)) return 0;
     UINT32 total = buf[2] | (buf[3] << 8); if (total > 500) total = 500;
     if (control_xfer(d, 0x80, 6, 0x0200, 0, buf, bp, (UINT16)total, 1)) return 0;
-    UINT8 cfgval = buf[5]; int iface = -1, sub = 0, proto = 0, ep = 0, epmps = 8, epint = 10; UINT32 rlen = 0;
+    UINT8 cfgval = buf[5];
+    { int mi = -1, ein = 0, eout = 0, min_ = 0, mout = 0;                                              /* a mass storage interface (class 8, SCSI, bulk-only) with a bulk IN and a bulk OUT endpoint? */
+      for (UINT32 o = 9; o + 2 <= total && buf[o];) {
+          UINT8 len = buf[o], type = buf[o + 1];
+          if (type == 4) { if (mi >= 0 && ein && eout) break; mi = (buf[o + 5] == 8 && buf[o + 6] == 6 && buf[o + 7] == 0x50) ? buf[o + 2] : -1; ein = eout = 0; }
+          else if (type == 5 && mi >= 0 && (buf[o + 3] & 3) == 2) { if (buf[o + 2] & 0x80) { ein = buf[o + 2] & 15; min_ = buf[o + 4] | (buf[o + 5] << 8); } else { eout = buf[o + 2] & 15; mout = buf[o + 4] | (buf[o + 5] << 8); } }
+          o += len;
+      }
+      if (mi >= 0 && ein && eout && !msc.ok) return setup_msc(d, slot, port, speed, cfgval, (UINT32)ein, (UINT32)eout, (UINT32)min_, (UINT32)mout, in_phys, in_ctx); }
+    int iface = -1, sub = 0, proto = 0, ep = 0, epmps = 8, epint = 10; UINT32 rlen = 0;
     for (UINT32 o = 9; o + 2 <= total && buf[o];) {
         UINT8 len = buf[o], type = buf[o + 1];
         if (type == 4) { if (iface >= 0 && ep) break; iface = buf[o + 2]; if (buf[o + 5] == 3) { sub = buf[o + 6]; proto = buf[o + 7]; } else iface = -1; }
@@ -138,7 +190,7 @@ int caldera_usb_init(caldera_pmm *pmm, void (*log)(const char *)) {
     UINT32 hcs1 = rd32(capr, 4), hcs2 = rd32(capr, 8), hcc = rd32(capr, 0x10);
     max_slots = hcs1 & 255; max_ports = hcs1 >> 24; csz = (hcc & 4) ? 64 : 32;
     if (max_slots > 8) max_slots = 8;
-    arena_size = 32 * 4096; arena_phys = caldera_pmm_alloc_contiguous(pmm, 32); if (!arena_phys) return 0; arena = (UINT8 *)(UINTN)arena_phys; arena_used = 0;
+    arena_size = 64 * 4096; arena_phys = caldera_pmm_alloc_contiguous(pmm, 64); if (!arena_phys) return 0; arena = (UINT8 *)(UINTN)arena_phys; arena_used = 0;
     for (UINT64 i = 0; i < arena_size; ++i) arena[i] = 0;
     wr32(opr, 0, rd32(opr, 0) & ~1u); for (int i = 0; i < 100 && !(rd32(opr, 4) & 1); ++i) delay_us(1000);        /* stop, then reset */
     wr32(opr, 0, 2); for (int i = 0; i < 1000 && ((rd32(opr, 0) & 2) || (rd32(opr, 4) & (1u << 11))); ++i) delay_us(1000);
@@ -185,3 +237,30 @@ void caldera_usb_poll(caldera_usb_emit emit, void *ctx, unsigned base) {
 }
 const char *caldera_usb_name(unsigned i) { return i < ndev ? (dev[i].kind == 1 ? "keyboard" : dev[i].kind == 2 ? "mouse" : "tablet") : ""; }
 int caldera_usb_is_absolute(unsigned i) { return i < ndev && dev[i].kind == 3; }
+
+int caldera_usb_msc_present(void) { return msc.ok; }
+UINT64 caldera_usb_msc_sectors(void) { return msc.ok ? msc.sectors : 0; }
+int caldera_usb_msc_read(UINT64 lba, UINT32 count, void *out) {
+    if (!msc.ok || !count || lba + count > msc.sectors) return -1;
+    UINT8 *o = out;
+    while (count) {
+        UINT32 n = count > 64 ? 64 : count; UINT8 cdb[10] = { 0x28, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+        put_be32(cdb + 2, (UINT32)lba); cdb[7] = (UINT8)(n >> 8); cdb[8] = (UINT8)n;
+        if (msc_command(cdb, 10, 1, n * 512)) return -2;
+        for (UINT32 i = 0; i < n * 512; ++i) o[i] = msc.buf[64 + i];
+        o += n * 512; lba += n; count -= n;
+    }
+    return 0;
+}
+int caldera_usb_msc_write(UINT64 lba, UINT32 count, const void *in) {
+    if (!msc.ok || !count || lba + count > msc.sectors) return -1;
+    const UINT8 *p = in;
+    while (count) {
+        UINT32 n = count > 64 ? 64 : count; UINT8 cdb[10] = { 0x2A, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+        put_be32(cdb + 2, (UINT32)lba); cdb[7] = (UINT8)(n >> 8); cdb[8] = (UINT8)n;
+        for (UINT32 i = 0; i < n * 512; ++i) msc.buf[64 + i] = p[i];
+        if (msc_command(cdb, 10, 0, n * 512)) return -2;
+        p += n * 512; lba += n; count -= n;
+    }
+    return 0;
+}
