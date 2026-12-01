@@ -128,7 +128,7 @@ static void compositor_task(void *unused) {
             for (unsigned n = 0; n < 256 && caldera_vinput_poll(&devs[d], &t, &c, &v) == 1; ++n) { input_feed(&input, d, t, c, v); ++stat_events; }
         }
         input_tick(&input, (uint32_t)((uint64_t)caldera_sched_ticks() * 1000u / (caldera_sched_hz() ? caldera_sched_hz() : 1000u)));   /* software key repeat */
-        if (nusb) caldera_usb_poll(usb_emit, 0, usb_base);
+        if (caldera_usb_controller()) caldera_usb_poll(usb_emit, 0, usb_base);
         input_event e;
         while (input_pop(&input, &e)) {
             unsigned f = caldera_comp_handle(&comp, &e); flags |= f;
@@ -169,7 +169,7 @@ int caldera_compositor_run(caldera_pmm *pmm, const CALDERA_HANDOFF *h, void (*lo
     }
     usb_base = ndevs; nusb = (unsigned)caldera_usb_init(pmm, usb_log);
     if (caldera_usb_msc_present()) usb_storage_report();
-    if (!ndevs && !nusb) return 0;
+    if (!ndevs && !nusb && !caldera_usb_controller()) return 0;
     UINT64 pages = (words * 4 + 4095) / 4096;
     UINT64 bgmem = caldera_pmm_alloc_contiguous(pmm, pages), backmem = caldera_pmm_alloc_contiguous(pmm, pages);
     if (!bgmem || !backmem) { log_line("no memory for the back buffers", ""); return 0; }

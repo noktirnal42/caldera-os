@@ -15,6 +15,7 @@ int caldera_usb_msc_present(void);
 UINT64 caldera_usb_msc_sectors(void);
 int caldera_usb_msc_read(UINT64 lba, UINT32 count, void *buffer);
 int caldera_usb_msc_write(UINT64 lba, UINT32 count, const void *buffer);
+int caldera_usb_controller(void);                                      /* a controller is running (devices may be plugged in later) */
 const char *caldera_usb_name(unsigned index);                          /* "keyboard", "mouse" or "tablet" */
 int caldera_usb_is_absolute(unsigned index);
 #endif
