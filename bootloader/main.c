@@ -2,6 +2,7 @@
 #include "../kernel/bootcfg.h"
 #include "../kernel/fdt.h"
 #include "../kernel/acpi.h"
+#include "../kernel/platform.h"
 static const UINT8 *phys_read(void *ctx, UINT64 phys, UINT64 len) { (void)ctx; (void)len; return (const UINT8 *)(UINTN)phys; }
 #include "../kernel/crypto/sha256.h"
 
@@ -231,6 +232,7 @@ EFI_STATUS efi_main(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *system_table) {
       if (trial) { static CHAR16 t[] = L"Caldera loader: booting slot X (TRIAL, N tries left after this)\r\n"; t[29] = (CHAR16)slot; t[39] = (CHAR16)('0' + cfg.tries); output(t); } else output(msg); }
 
     CALDERA_HANDOFF handoff = {0};
+    caldera_platform plat_a = {0}, plat_d = {0};
     if (g_system_table->ConfigurationTable) {                          /* the device tree the firmware passes: where is the PCI configuration window? */
         EFI_CONFIGURATION_TABLE *ct = (EFI_CONFIGURATION_TABLE *)g_system_table->ConfigurationTable;
         for (UINTN i = 0; i < g_system_table->NumberOfTableEntries; ++i) {
@@ -239,7 +241,18 @@ EFI_STATUS efi_main(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *system_table) {
             const EFI_GUID *a = &EFI_ACPI_20_TABLE_GUID; int acpi = g->Data1 == a->Data1 && g->Data2 == a->Data2 && g->Data3 == a->Data3; for (int k = 0; k < 8; ++k) acpi = acpi && g->Data4[k] == a->Data4[k];
             if (acpi && ct[i].VendorTable && !handoff.EcamBase) { UINT64 b = 0, s = 0; if (caldera_acpi_find_ecam((UINT64)(UINTN)ct[i].VendorTable, phys_read, 0, &b, &s)) { handoff.EcamBase = b; handoff.EcamSize = s; } }
             if (same && ct[i].VendorTable) { UINT64 b = 0, s = 0; if (caldera_fdt_find_ecam((const UINT8 *)ct[i].VendorTable, 0x1000000, &b, &s)) { handoff.EcamBase = b; handoff.EcamSize = s; } }
+            if (acpi && ct[i].VendorTable && !(plat_a.have)) caldera_acpi_platform((UINT64)(UINTN)ct[i].VendorTable, phys_read, 0, &plat_a);
+            if (same && ct[i].VendorTable && !(plat_d.have)) caldera_fdt_platform((const UINT8 *)ct[i].VendorTable, 0x1000000, &plat_d);
         }
+    }
+    {   /* the firmware's own description of the interrupt controller, serial port and timer (ACPI first, the device tree for whatever it lacks) */
+        caldera_platform m = plat_a; UINT32 src = plat_a.have ? 1u : 0u;
+        if (!(m.have & PLAT_GIC) && (plat_d.have & PLAT_GIC)) { m.have |= PLAT_GIC; m.gic_version = plat_d.gic_version; m.gicd_base = plat_d.gicd_base; m.gicc_base = plat_d.gicc_base; m.gicr_base = plat_d.gicr_base; m.gicr_size = plat_d.gicr_size; src |= 2u; }
+        if (!(m.have & PLAT_UART) && (plat_d.have & PLAT_UART)) { m.have |= PLAT_UART; m.uart_kind = plat_d.uart_kind; m.uart_base = plat_d.uart_base; m.uart_intid = plat_d.uart_intid; src |= 2u; }
+        else if ((m.have & PLAT_UART) && !m.uart_intid && (plat_d.have & PLAT_UART) && plat_d.uart_base == m.uart_base) { m.uart_intid = plat_d.uart_intid; src |= 2u; }
+        if (!(m.have & PLAT_TIMER) && (plat_d.have & PLAT_TIMER)) { m.have |= PLAT_TIMER; m.timer_intid = plat_d.timer_intid; src |= 2u; }
+        handoff.PlatMagic = CALDERA_PLAT_MAGIC; handoff.PlatHave = m.have; handoff.GicVersion = m.gic_version; handoff.UartKind = m.uart_kind; handoff.TimerIntid = m.timer_intid; handoff.UartIntid = m.uart_intid;
+        handoff.PlatSource = src; handoff.GicdBase = m.gicd_base; handoff.GiccBase = m.gicc_base; handoff.GicrBase = m.gicr_base; handoff.GicrSize = m.gicr_size; handoff.UartBase = m.uart_base;
     }
     if (!failed(graphics_status) && graphics && graphics->Mode && graphics->Mode->Info) {
         handoff.FrameBufferBase = graphics->Mode->FrameBufferBase;

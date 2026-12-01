@@ -221,6 +221,20 @@ print(hex(v[0]<<32|v[1]), hex(v[2]<<32|v[3]))")
   build/tests/fdt_test build/tests/dtb/virt-$hm.dtb ${=REG}
 done
 fi
+clang -std=c11 -Wall -Wextra -Werror $SAN tests/platform_test.c kernel/acpi.c kernel/fdt.c -o build/tests/platform_test
+if command -v dtc >/dev/null && command -v qemu-system-aarch64 >/dev/null; then
+ARGS=()
+for gv in 2 3; do
+  qemu-system-aarch64 -machine virt,gic-version=$gv,dumpdtb=build/tests/dtb/gic$gv.dtb -cpu cortex-a72 -m 512M -display none 2>/dev/null
+  PLAT=$(dtc -I dtb -O dts build/tests/dtb/gic$gv.dtb 2>/dev/null | python3 -I -c "
+import re,sys
+t=sys.stdin.read(); g=re.search(r'intc@[0-9a-f]+ \\{.*?reg = <([^>]*)>', t, re.S); v=[int(x,16) for x in g.group(1).split()]
+u=re.search(r'pl011@[0-9a-f]+ \\{.*?reg = <(\\S+) (\\S+) ', t, re.S); tm=re.search(r'timer \\{\\s*interrupts = <([^>]*)>', t); it=[int(x,16) for x in tm.group(1).split()]
+print($gv, hex(v[0]<<32|v[1]), hex(v[4]<<32|v[5]), hex(int(u.group(1),16)<<32|int(u.group(2),16)), 16+it[4], hex(v[7]) if $gv == 3 else 0, 32+int(re.search(r'pl011@[0-9a-f]+ \\{.*?interrupts = <\\S+ (\\S+) ', t, re.S).group(1),16))")
+  ARGS+=(build/tests/dtb/gic$gv.dtb ${=PLAT})
+done
+build/tests/platform_test $ARGS
+else build/tests/platform_test; fi
 clang -std=c11 -Wall -Wextra -Werror tests/gfx_test.c kernel/gfx/gfx.c kernel/gfx/desktop.c kernel/gfx/wallpaper.c kernel/gfx/wm.c -o build/tests/gfx_test
 build/tests/gfx_test
 clang -std=c11 -Wall -Wextra -Werror tests/hkdf_test.c kernel/crypto/hkdf.c kernel/crypto/sha256.c -o build/tests/hkdf_test

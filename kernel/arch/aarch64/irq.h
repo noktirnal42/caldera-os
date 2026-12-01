@@ -2,7 +2,7 @@
 #define CALDERA_ARM64_IRQ_H
 #include "../../../bootloader/uefi.h"
 
-/* GICv2 interrupt layer for QEMU virt (distributor 0x08000000, CPU interface 0x08010000), one CPU.
+/* GICv2 or GICv3 interrupt layer, one CPU; the controller and its addresses come from platform_kernel.h (QEMU virt's GICv2 unless the firmware's tables say otherwise).
  * Each interrupt id has a handler with two phases: `pre` runs before the interrupt is completed (acknowledge
  * the device so a level-triggered line drops; keep it short) and `post` runs after, and may switch tasks.
  * Both run with IRQs masked. Interrupts nobody registered for are counted, and an endless storm of them
@@ -20,5 +20,6 @@ void caldera_irq_disable(UINT32 id);
 UINT64 caldera_irq_count(UINT32 id);                               /* handled interrupts for an id */
 UINT64 caldera_irq_unexpected(void);
 UINT64 caldera_irq_spurious(void);
+int caldera_irq_gic_version(void);                                 /* 2 or 3 once the controller is up, 0 before caldera_irq_init */
 void caldera_irq_dispatch(void);                                   /* called from the exception vector */
 #endif

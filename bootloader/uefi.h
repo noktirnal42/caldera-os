@@ -218,7 +218,14 @@ typedef struct {
     UINT32 BootSlot;               /* A/B slot the loader chose: 'A' or 'B' (0 from an old loader) */
     UINT32 BootTrial;              /* 1 if it is a trial boot (the new kernel has not been confirmed yet) */
     UINT64 EcamBase, EcamSize;     /* the PCI Express configuration window the firmware's device tree describes (0 if none was found) */
+    UINT32 PlatMagic;              /* CALDERA_PLAT_MAGIC when the platform fields below are valid: an older loader does not write them, and what follows would be garbage */
+    UINT32 PlatHave;               /* bit 0 interrupt controller, bit 1 serial port, bit 2 timer (kernel/platform.h) */
+    UINT32 GicVersion, UartKind;   /* 2 or 3; 1 = PL011 */
+    UINT32 TimerIntid, UartIntid;  /* GIC interrupt numbers: the EL1 physical timer (a PPI) and the serial port (an SPI) */
+    UINT32 PlatSource, PlatPad;    /* 1 = from ACPI, 2 = from the device tree, 3 = both contributed */
+    UINT64 GicdBase, GiccBase, GicrBase, GicrSize, UartBase;
 } CALDERA_HANDOFF;
+#define CALDERA_PLAT_MAGIC 0x54414C50u        /* 'PLAT' */
 
 static const EFI_GUID EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID = {
     0x9042A9DE, 0x23DC, 0x4A38, {0x96, 0xFB, 0x7A, 0xDE, 0xD0, 0x80, 0x51, 0x6A}

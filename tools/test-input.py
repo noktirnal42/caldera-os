@@ -55,7 +55,7 @@ shot0 = shot("input-0-start")
 ok(near(shot0.getpixel((2, 2)), (0x10, 0x12, 0x14), 0x30) or shot0.getpixel((2, 2))[0] < 0x40, "the first frame shows the desktop (dark top bar)")
 
 # -- pointer: focus, move, resize, close, dock. The layout (800x600): VAULT 24,62 320x264; FIELD 360,62 248x264; CLIMATE 624,62 152x264; title bars 20 px tall.
-expect(lambda: (q.move(60, 72), time.sleep(.2), q.button(True), time.sleep(.2), q.button(False)), "focus VAULT", "a click on VAULT's title bar focuses it (tablet)")
+expect(lambda: (q.move(60, 72), time.sleep(.2), q.button(True), time.sleep(.2), q.button(False), time.sleep(.6)), "focus VAULT", "a click on VAULT's title bar focuses it (tablet)")
 expect(lambda: q.drag(100, 72, 200, 180), "moved VAULT 124,170", "dragging VAULT's title bar by (+100,+108) with the tablet moves the window exactly there")
 def rel_drag():                                                    # grab with the tablet, then move with the RELATIVE mouse
     q.move(140, 180); time.sleep(.2); q.button(True); time.sleep(.2)

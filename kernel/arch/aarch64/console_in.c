@@ -4,7 +4,8 @@
 #include "../../tty.h"
 #include "../../lock.h"
 
-#define UART ((volatile UINT32 *)0x09000000ULL)
+#include "platform_kernel.h"
+#define UART ((volatile UINT32 *)(UINTN)caldera_plat()->uart)
 enum { DR = 0, FR = 6, CR = 12, IMSC = 14, ICR = 17 };
 #define FR_RXFE (1U << 4)
 #define CR_UARTEN (1U << 0)
@@ -13,7 +14,7 @@ enum { DR = 0, FR = 6, CR = 12, IMSC = 14, ICR = 17 };
 #define CR_RXE (1U << 9)
 #define INT_RX (1U << 4)
 #define INT_RT (1U << 6)
-#define UART_IRQ 33u
+#define UART_IRQ (caldera_plat()->uart_intid)
 
 extern void caldera_console_write(const char *text, UINT64 length);
 static caldera_tty tty;

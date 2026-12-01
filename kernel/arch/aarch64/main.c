@@ -18,10 +18,11 @@
 #include "irq.h"
 #include "task.h"
 #include "exception.h"
+#include "platform_kernel.h"
 
 /* QEMU virt PL011; a platform driver is needed for other machines. */
 static void serial(const char *s) {
-    volatile UINT32 *uart = (volatile UINT32 *)0x09000000;
+    volatile UINT32 *uart = (volatile UINT32 *)(UINTN)caldera_plat()->uart;
     while (*s) {
         while (uart[6] & (1U << 5)) { }
         uart[0] = (UINT8)*s++;
@@ -30,7 +31,7 @@ static void serial(const char *s) {
 
 void caldera_console_write(const char *text, UINT64 length) {
     for (UINT64 i = 0; i < length; ++i) {
-        volatile UINT32 *uart = (volatile UINT32 *)0x09000000;
+        volatile UINT32 *uart = (volatile UINT32 *)(UINTN)caldera_plat()->uart;
         while (uart[6] & (1U << 5)) { }
         uart[0] = (UINT8)text[i];
     }
@@ -205,6 +206,14 @@ void kernel_main(CALDERA_HANDOFF *handoff) {
     UINT64 el;
     __asm__ volatile("mrs %0, CurrentEL" : "=r"(el));
     serial("CALDERA ARM64: kernel entered after ExitBootServices\r\n");
+    caldera_plat_init(handoff);
+    {   const caldera_plat_cfg *pc = caldera_plat();
+        serial("CALDERA ARM64: platform: GICv"); serial(pc->gic_version == 3 ? "3" : "2"); serial(" distributor "); hex64(pc->gicd);
+        if (pc->gic_version == 3) { serial(" redistributors "); hex64(pc->gicr); } else { serial(" cpu interface "); hex64(pc->gicc); }
+        serial(", PL011 "); hex64(pc->uart); serial(" (interrupt "); hex64(pc->uart_intid); serial("), timer interrupt "); hex64(pc->timer_intid);
+        serial(pc->from_firmware ? ", from the firmware's tables" : ", QEMU virt defaults (the firmware's tables gave nothing)");
+        serial(pc->from_firmware && pc->from_firmware != 7 ? " (partly: the rest are the QEMU virt defaults)" : ""); serial(pc->source == 1 ? " [ACPI]" : pc->source == 2 ? " [device tree]" : pc->source == 3 ? " [ACPI + device tree]" : "");
+        serial("\r\n"); }
     if (el != 4) {
         serial("CALDERA ARM64: unsupported exception level\r\n");
         for (;;) __asm__ volatile("wfi");

@@ -27,3 +27,58 @@ int caldera_acpi_find_ecam(uint64_t rsdp, caldera_acpi_read rd, void *ctx, uint6
     }
     return 0;
 }
+
+/* ---- the interrupt controller, serial port and timer ---- */
+static const uint8_t *load_xsdt(uint64_t rsdp, caldera_acpi_read rd, void *ctx, uint32_t *xlen) {
+    const uint8_t *r = rd(ctx, rsdp, 36);
+    if (!r || !sig(r, "RSD PTR ") || r[15] < 2 || !sum_ok(r, 20)) return 0;
+    uint32_t rlen = le32(r + 20); if (rlen < 36 || rlen > 4096) return 0;
+    r = rd(ctx, rsdp, rlen); if (!r || !sum_ok(r, rlen)) return 0;
+    uint64_t xsdt = le64(r + 24);
+    const uint8_t *x = rd(ctx, xsdt, 36);
+    if (!x || !sig(x, "XSDT")) return 0;
+    uint32_t l = le32(x + 4); if (l < 36 || l > (1u << 20)) return 0;
+    x = rd(ctx, xsdt, l); if (!x || !sum_ok(x, l)) return 0;
+    *xlen = l; return x;
+}
+/* the first table with this signature whose length is at least `min` and whose checksum is right; its bytes, or 0 */
+static const uint8_t *find_table(const uint8_t *x, uint32_t xlen, caldera_acpi_read rd, void *ctx, const char *s, uint32_t min, uint32_t *tlen) {
+    for (uint32_t off = 36; off + 8 <= xlen; off += 8) {
+        uint64_t t = le64(x + off);
+        const uint8_t *h = rd(ctx, t, 36);
+        if (!h || !sig(h, s)) continue;
+        uint32_t l = le32(h + 4); if (l < min || l > (1u << 20)) continue;
+        h = rd(ctx, t, l); if (!h || !sum_ok(h, l)) continue;
+        *tlen = l; return h;
+    }
+    return 0;
+}
+int caldera_acpi_platform(uint64_t rsdp, caldera_acpi_read rd, void *ctx, caldera_platform *p) {
+    uint8_t *z = (uint8_t *)p; for (unsigned i = 0; i < sizeof *p; ++i) z[i] = 0;
+    uint32_t xlen, tlen; const uint8_t *x = load_xsdt(rsdp, rd, ctx, &xlen); if (!x) return 0;
+    const uint8_t *t = find_table(x, xlen, rd, ctx, "APIC", 44, &tlen);                                  /* the MADT: its interrupt controller structures follow the 44-byte header */
+    if (t) {
+        uint64_t gicc = 0, gicd = 0, gicr = 0, gicr_len = 0; uint32_t ver = 0; int have_d = 0;
+        for (uint32_t e = 44; e + 2 <= tlen; ) {
+            uint8_t type = t[e], len = t[e + 1];
+            if (len < 2 || e + len > tlen) break;                                                       /* a malformed entry ends the walk: what was read so far still stands */
+            if (type == 0xB && len >= 40 && !gicc) gicc = le64(t + e + 32);                             /* GICC: the CPU interface's physical base (the first processor's) */
+            else if (type == 0xC && len >= 21 && !have_d) { gicd = le64(t + e + 8); ver = t[e + 20]; have_d = 1; }   /* GICD: distributor base and the GIC version */
+            else if (type == 0xE && len >= 16 && !gicr) { gicr = le64(t + e + 4); gicr_len = le32(t + e + 12); }     /* GICR: the redistributor discovery range */
+            e += len;
+        }
+        uint32_t v = ver == 2 || ver == 3 ? ver : ver == 0 ? (gicr ? 3 : gicc ? 2 : 0) : 0;            /* 0 = unspecified: the structures present decide; 1 and 4 are not supported */
+        if (have_d && gicd && ((v == 2 && gicc) || (v == 3 && gicr))) {                                  /* a usable pair: v2 needs the CPU interface, v3 the redistributors */
+            p->have |= PLAT_GIC; p->gic_version = v; p->gicd_base = gicd; p->gicc_base = v == 2 ? gicc : 0; p->gicr_base = v == 3 ? gicr : 0; p->gicr_size = v == 3 ? gicr_len : 0;
+        }
+    }
+    t = find_table(x, xlen, rd, ctx, "SPCR", 52, &tlen);                                                /* the serial console: interface type at 36, a generic address structure at 40 */
+    if (t && t[40] == 0 && le64(t + 44) != 0) {                                                         /* address space 0 = system memory */
+        uint8_t kind = t[36];
+        p->have |= PLAT_UART; p->uart_base = le64(t + 44); p->uart_kind = (kind == 0x03 || kind == 0x0E) ? PLAT_UART_PL011 : PLAT_UART_OTHER;
+        if (tlen >= 58 && (t[52] & 8)) { uint32_t g = le32(t + 54); if (g >= 32 && g < 1020) p->uart_intid = g; }                 /* interrupt type bit 3 = a GIC interrupt (GSIV) */
+    }
+    t = find_table(x, xlen, rd, ctx, "GTDT", 60, &tlen);                                                /* the non-secure EL1 timer's GSIV is at offset 56 */
+    if (t) { uint32_t g = le32(t + 56); if (g >= 16 && g < 1020) { p->have |= PLAT_TIMER; p->timer_intid = g; } }
+    return (int)p->have;
+}

@@ -51,7 +51,7 @@ class Qemu:
             q, shift = QCODE[ch]
             self.tap(q, *(["shift"] if shift else [])); time.sleep(pause)
     def drag(self, x0, y0, x1, y1, steps=12, pause=0.05, w=800, h=600):
-        self.move(x0, y0, w, h); time.sleep(pause); self.button(True); time.sleep(pause)
+        self.move(x0, y0, w, h); time.sleep(max(pause, 0.2)); self.button(True); time.sleep(pause)      # the pointer must have arrived before the press: the press comes from another device (the relative mouse) and the compositor reads devices in turn, see HANDOFF: a pointer move that follows a click too closely was seen to be lost, so tests leave a settle time after clicks
         for i in range(1, steps + 1): self.move(x0 + (x1 - x0) * i // steps, y0 + (y1 - y0) * i // steps, w, h); time.sleep(pause)
         self.button(False)
     def wheel(self, up=True, n=1):                          # the scroll wheel: QEMU models it as a pair of button events

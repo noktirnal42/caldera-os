@@ -63,7 +63,7 @@ ESP_DRIVE=(format=raw,file=fat:rw:"$ESP_DIR",if=none,id=esp)
 # Watchdog for a QEMU/EDK2 wedge (found while root-causing rare test failures): once in a few hundred boots the firmware sits in a busy loop polling the guest timer during device connection and never
 # reaches the loader (the guest CPU spins at 100% in cntvct_el0 reads for as long as you let it; QEMU's own main loop stays responsive; 6 s is the normal time to the loader). If the loader has not
 # started after CALDERA_FW_WATCHDOG seconds (default 45; 0 turns this off), kill that QEMU and start it again, at most three times, saying so on the console.
-QEMU_CMD=(qemu-system-aarch64 "${VIRTIO_ARGS[@]}" "${NET_ARGS[@]}" -machine virt,gic-version=2${CALDERA_NO_HIGHMEM:+,highmem=off} -cpu cortex-a72 -m 512M
+QEMU_CMD=(qemu-system-aarch64 "${VIRTIO_ARGS[@]}" "${NET_ARGS[@]}" -machine virt,gic-version=${CALDERA_GIC:-2}${CALDERA_NO_ACPI:+,acpi=off}${CALDERA_NO_HIGHMEM:+,highmem=off} -cpu cortex-a72 -m 512M
   -drive if=pflash,format=raw,readonly=on,file="$FIRMWARE/edk2-aarch64-code.fd"
   -drive "${ESP_DRIVE[@]}"
   -device virtio-blk-pci,drive=esp,disable-legacy=on -device ramfb

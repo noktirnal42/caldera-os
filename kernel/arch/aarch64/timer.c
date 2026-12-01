@@ -26,7 +26,8 @@ int caldera_counter_test(void) {
 
 #include "irq.h"
 #include "../../lock.h"
-#define TIMER_PPI 30
+#include "platform_kernel.h"
+#define TIMER_PPI (caldera_plat()->timer_intid)
 
 static volatile UINT64 irq_ticks;
 static volatile int running;

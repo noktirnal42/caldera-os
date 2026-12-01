@@ -2,14 +2,14 @@
 #include "memory.h"
 #include "pagetable.h"
 #include "../../lock.h"
+#include "platform_kernel.h"
 
-/* QEMU virt MMIO windows this kernel touches; a platform description should replace these. */
-#define VIRT_GIC_BASE 0x08000000ULL
-#define VIRT_GIC_SIZE 0x00020000ULL   /* GICD at +0, GICC at +0x10000 */
+/* The interrupt controller and serial port come from the platform description (platform_kernel.c); the virtio-mmio window below is QEMU virt's (real machines have virtio on PCI, found through the ECAM window). */
+#define GIC_FRAME 0x00010000ULL      /* distributor and CPU interface are 64 KiB frames */
+#define GICR_MAP_MAX 0x00100000ULL   /* redistributor frames mapped: the boot CPU's must be among the first eight (see irq.c) */
 #define VIRT_VIRTIO_BASE 0x0a000000ULL /* 32 virtio-mmio transports of 0x200 bytes */
 #define VIRT_VIRTIO_SIZE 0x00004000ULL
-#define VIRT_UART_BASE 0x09000000ULL
-#define VIRT_UART_SIZE 0x00001000ULL
+#define UART_SIZE 0x00001000ULL
 
 static caldera_pt kernel_pt;
 static caldera_mair_index kernel_mair;
@@ -30,6 +30,14 @@ const char *caldera_mmu_status_name(caldera_mmu_status s) {
     return "unknown";
 }
 
+static int map_platform(caldera_pt *pt, UINT64 dev) {                 /* interrupt controller frames and the serial port, where the firmware (or the QEMU default) put them */
+    const caldera_plat_cfg *c = caldera_plat();
+    UINT64 d = c->gicd & ~(CALDERA_PT_PAGE - 1), u = c->uart & ~(CALDERA_PT_PAGE - 1);
+    if (!caldera_pt_map(pt, d, d, GIC_FRAME, dev)) return 0;
+    if (c->gic_version == 3) { UINT64 r = c->gicr & ~(CALDERA_PT_PAGE - 1), n = c->gicr_size < GICR_MAP_MAX ? c->gicr_size : GICR_MAP_MAX; if (!n || !caldera_pt_map(pt, r, r, (n + CALDERA_PT_PAGE - 1) & ~(CALDERA_PT_PAGE - 1), dev)) return 0; }
+    else { UINT64 g = c->gicc & ~(CALDERA_PT_PAGE - 1); if (!caldera_pt_map(pt, g, g, GIC_FRAME, dev)) return 0; }
+    return caldera_pt_map(pt, u, u, UART_SIZE, dev);
+}
 static int is_ram_type(UINT32 type) { return type >= 1 && type <= 7; } /* loader, boot/runtime services, conventional */
 
 caldera_mmu_status caldera_mmu_install(caldera_pmm *pmm, const CALDERA_HANDOFF *h, caldera_mmu_report *report) {
@@ -60,8 +68,7 @@ caldera_mmu_status caldera_mmu_install(caldera_pmm *pmm, const CALDERA_HANDOFF *
              caldera_pt_reserve(pt, image_end, CALDERA_PT_PAGE) &&
              caldera_pt_map(pt, image_end + CALDERA_PT_PAGE, image_end + CALDERA_PT_PAGE,
                             CALDERA_BOOT_STACK_TOP - image_end - CALDERA_PT_PAGE, RW) &&
-             caldera_pt_map(pt, VIRT_GIC_BASE, VIRT_GIC_BASE, VIRT_GIC_SIZE, DEV) &&
-             caldera_pt_map(pt, VIRT_UART_BASE, VIRT_UART_BASE, VIRT_UART_SIZE, DEV) &&
+             map_platform(pt, DEV) &&
              caldera_pt_map(pt, VIRT_VIRTIO_BASE, VIRT_VIRTIO_BASE, VIRT_VIRTIO_SIZE, DEV);
     if (!ok) return CALDERA_MMU_ERR_MAP;
 

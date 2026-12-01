@@ -9,7 +9,7 @@ Everything below runs only on QEMU's ARM64 `virt` machine today. Nothing has run
 | Area | Status | Notes |
 |---|---|---|
 | UEFI boot, ARM64, GPT disk image | Done | QEMU only; no installer or recovery partitions yet |
-| Exceptions, interrupts (GICv2), timers | Done | one CPU; no GICv3, no device tree/ACPI discovery |
+| Exceptions, interrupts (GICv2/GICv3), timers | Done (QEMU only) | one CPU; the controller, serial port and timer interrupt are discovered from ACPI (MADT/SPCR/GTDT) or the device tree and a GICv3 is driven (`tools/test-gic.sh`: GICv2/GICv3 x ACPI/device tree); no MSI/ITS, no SMP |
 | Physical memory, page tables, W^X, heap | Done | identity map only; no higher-half kernel, no swap, no demand paging, no memory-mapped files |
 | Scheduler | Partial | preemptive round-robin, 8 tasks; no priorities, no SMP, no real-time classes |
 | Locking, sleep/block with timeout | Partial | IRQ-masking locks (single CPU); no sleeping mutex, no SMP spinlocks |
@@ -94,10 +94,10 @@ A general-purpose OS is the product of many layers that each took large teams ye
 1. **Network completeness:** HTTP client (done, plain HTTP), TLS 1.3 with certificate validation, mDNS, IPv6; sockets as a user-space service.
 2. **Process model:** (spawn, wait and an ELF loader are done) remaining: file-descriptor syscalls and a VFS, pipes, shared memory, signals, user threads, a larger address space, argv and environment.
 3. **A fuller libc** (the small one exists: strings, memory, `printf`; port musl next), a shell with pipelines and scripts, more coreutils, then a native filesystem.
-4. **Device foundations:** device tree/ACPI, PCIe, GICv3, interrupt-driven virtio-net, USB (xHCI + HID + mass storage), virtio-gpu/sound/input.
+4. **Device foundations:** device tree/ACPI (interrupt controller, UART, timer and PCI window discovered; the rest not), PCIe, GICv3 (done in QEMU), interrupt-driven virtio-net, USB (xHCI + HID + mass storage), virtio-gpu/sound/input.
 5. **Graphics stack:** a compositor, fonts and text rendering, an app toolkit, window management, the desktop shell.
 6. **Applications:** file manager, terminal, editor, settings; then the browser engine port; then media, office and mail.
-7. **Hardware targets:** virtio over PCI is now the transport for every device and is tested on a QEMU machine without any virtio-mmio device (`tools/test-pci.sh`); still open for VirtualBox/real hardware: discovering the interrupt controller, UART and timer from ACPI/device tree instead of the `virt` machine's fixed addresses (only the PCI ECAM is discovered today), GICv3, interrupts (MSI), real storage/network/USB controller drivers, and then the hardware choice itself.
+7. **Hardware targets:** virtio over PCI is now the transport for every device and is tested on a QEMU machine without any virtio-mmio device (`tools/test-pci.sh`); the interrupt controller (GICv2 or GICv3), PL011 and timer interrupt are now discovered from ACPI or the device tree (`tools/test-gic.sh`); still open for VirtualBox/real hardware: MSI/ITS and per-device PCI interrupts, SMP, other serial ports and the RTC address from the tables, the virtio-mmio window (QEMU only), real storage/network/USB controller drivers, and then the hardware choice itself.
 8. **System services:** users and permissions, updates, package manager, installer, backup, power management, SMP.
 
 Progress against this file is updated in `MILESTONES.md` and `CHANGELOG.md` as work lands.
