@@ -92,13 +92,16 @@ typedef struct { int32_t fd; int16_t events, revents; } caldera_pollfd;   /* a n
 #define CALDERA_CAP_BOOT 8u       /* process flag: may stage and confirm kernels (BOOTSLOT) */
 #define CALDERA_CAP_TIME 16u      /* process flag: may set the wall clock */
 #define CALDERA_CAP_GUI 32u       /* process flag: may open windows on the desktop */
-#define CALDERA_CAP_SHELL 64u     /* process flag: may be the desktop's top bar or dock (window roles BAR and DOCK) */
+#define CALDERA_CAP_SHELL 64u
+#define CALDERA_CAP_SCREEN 128u   /* process flag: may read the screen's pixels (window ops SNAPSHOT and READ; no window needed) */     /* process flag: may be the desktop's top bar or dock (window roles BAR and DOCK) */
 #define CALDERA_WIN_CREATE 0u
 #define CALDERA_WIN_PRESENT 1u
 #define CALDERA_WIN_EVENT 2u
 #define CALDERA_WIN_CLOSE 3u
 #define CALDERA_WIN_MAP 5u         /* (id): map the window's picture into the program's address space and return its address: 32-bit 0xRRGGBB pixels, width*height of them, row after row with no padding; drawing there needs no PRESENT copy (PRESENT with a null pointer just says "redraw"). A RESIZE or closing the window unmaps it. */
 #define CALDERA_WIN_RESIZE 4u      /* (id, width, height): a new picture size (after a CALDERA_WINEV_RESIZE event, or for the program's own reasons) */
+#define CALDERA_WIN_SNAPSHOT 7u    /* (): copies the whole composed screen (what is on the display, without the pointer) into a kernel buffer at one instant and returns width << 16 | height; needs CALDERA_CAP_SCREEN. The snapshot belongs to the caller until another process takes one */
+#define CALDERA_WIN_READ 8u        /* (y0, rows, buf*): copies `rows` scanlines of the caller's snapshot starting at row y0 into buf as 0xRRGGBB words (width x rows of them, no padding); returns the rows copied; needs CALDERA_CAP_SCREEN */
 #define CALDERA_WIN_ROLE 6u        /* (id, role, pos): the window's job on the desktop. role: CALDERA_WINROLE_*. pos = (x & 0xFFFF) | y << 16, signed 16-bit halves, used by POPUP only (screen coordinates of its top-left corner). BAR and DOCK need CALDERA_CAP_SHELL (E_PERM otherwise) and are refused (E_EXIST) while another window holds the role; NORMAL gives the window back to the user. */
 enum { CALDERA_WINROLE_NORMAL = 0, CALDERA_WINROLE_BAR = 1, CALDERA_WINROLE_DOCK = 2, CALDERA_WINROLE_POPUP = 3, CALDERA_WINROLE_MODAL = 4 };
 /* Events (CALDERA_WIN_EVENT fills caldera_win_event: kind, x, y relative to the window picture, button_or_key, mods). DOWN/UP: button in button_or_key. KEY: the key (input_core.h codes: ASCII or INPUT_KEY_*).

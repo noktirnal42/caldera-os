@@ -11,6 +11,8 @@ void caldera_user_init(void);
 /* Create the process's task; it starts at its entry point when the scheduler dispatches it. */
 int caldera_process_spawn(caldera_process *p);
 #include "../../gfx/winsrv.h"
+INT64 caldera_gui_snapshot(UINT32 pid);                          /* copy the screen aside; width << 16 | height, or a CALDERA_E_* error */
+INT64 caldera_gui_read_rows(caldera_process *p, UINT32 y0, UINT32 rows, UINT64 uva);   /* rows copied, or an error */
 void caldera_gui_screen(UINT32 *w, UINT32 *h);                 /* the desktop's size (0 0 when no desktop is running) */
 winsrv *caldera_gui_winsrv(void);                   /* the desktop session's window table (0 when no desktop is running); defined in compositor_task.c */
 /* Terminate a process from outside: stops its task and marks it KILLED. */

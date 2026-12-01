@@ -174,7 +174,7 @@ static int64_t spawn_redirect(const char *path, char *const argv[], int in, int 
     if (in >= 0) sys_dup2(in, 0);
     if (out >= 0) sys_dup2(out, 1);
     if (err >= 0) sys_dup2(err, 2);
-    int64_t pid = sys_spawn(path, argv, CALDERA_CAP_NET | CALDERA_CAP_SPAWN);      /* programs may use the network and start programs if the shell may (the kernel masks this by the shell's own rights) */
+    int64_t pid = sys_spawn(path, argv, CALDERA_CAP_NET | CALDERA_CAP_SPAWN | CALDERA_CAP_SCREEN);      /* programs may use the network and start programs if the shell may (the kernel masks this by the shell's own rights) */
     sys_dup2(12, 0); sys_dup2(13, 1); sys_dup2(14, 2);
     sys_close(12); sys_close(13); sys_close(14);
     return pid;

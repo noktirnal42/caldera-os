@@ -339,6 +339,13 @@ static void test_syscalls(void) {
         p->flags = saved & ~CALDERA_CAP_GUI; assert(caldera_syscall(p, CALDERA_SYS_WINDOW, g, &wo) == CALDERA_E_PERM && win_calls == calls);
         p->flags = saved | CALDERA_CAP_GUI; assert(caldera_syscall(p, CALDERA_SYS_WINDOW, g, &wo) == 7 && win_args[0] == CALDERA_WIN_PRESENT && win_args[1] == 11 && win_args[2] == 22 && win_args[3] == 33);
         assert(caldera_syscall(p, CALDERA_SYS_WINDOW, g, (caldera_sys_ops *)&OPS) == CALDERA_E_NOSYS);
+        /* reading the screen has its own right: the window right is neither needed nor enough */
+        { UINT64 sn[6] = { CALDERA_WIN_SNAPSHOT, 0, 0, 0 }, rd[6] = { CALDERA_WIN_READ, 3, 4, 0x500000 - 64 }; int c0 = win_calls;
+          p->flags = (saved | CALDERA_CAP_GUI) & ~CALDERA_CAP_SCREEN; assert(caldera_syscall(p, CALDERA_SYS_WINDOW, sn, &wo) == CALDERA_E_PERM && caldera_syscall(p, CALDERA_SYS_WINDOW, rd, &wo) == CALDERA_E_PERM && win_calls == c0);
+          p->flags = (saved & ~CALDERA_CAP_GUI) | CALDERA_CAP_SCREEN; assert(caldera_syscall(p, CALDERA_SYS_WINDOW, sn, &wo) == 7 && win_args[0] == CALDERA_WIN_SNAPSHOT && caldera_syscall(p, CALDERA_SYS_WINDOW, rd, &wo) == 7 && win_args[0] == CALDERA_WIN_READ && win_args[1] == 3 && win_args[2] == 4 && win_args[3] == 0x500000 - 64);
+          p->flags = (saved & ~(CALDERA_CAP_GUI | CALDERA_CAP_SCREEN)); assert(caldera_syscall(p, CALDERA_SYS_WINDOW, sn, &wo) == CALDERA_E_PERM);
+          p->flags = (saved & ~CALDERA_CAP_SCREEN) | CALDERA_CAP_GUI; UINT64 other[6] = { CALDERA_WIN_PRESENT, 11, 22, 33 }; assert(caldera_syscall(p, CALDERA_SYS_WINDOW, other, &wo) == 7);       /* the other operations still need only the window right */
+          p->flags = saved | CALDERA_CAP_GUI; }
         /* EVENT with a wait: polled until something arrives or the time is up; a kill (sleep refused) ends the wait */
         { UINT64 e[6] = { CALDERA_WIN_EVENT, 5, 6, 250 }; wo.now_ms = p_now; wo.sleep_ms = p_sleep; win_ret_after = 3; pclock = 1000; psleeps = 0; pbreak_after = -1; assert(caldera_syscall(p, CALDERA_SYS_WINDOW, e, &wo) == 7 && psleeps == 2 && win_args[3] == 0);   /* the service is asked without a wait, three times */
           win_ret_after = 1000000; pclock = 1000; psleeps = 0; assert(caldera_syscall(p, CALDERA_SYS_WINDOW, e, &wo) == 0 && pclock >= 1250 && pclock <= 1260);

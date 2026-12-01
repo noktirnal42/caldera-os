@@ -271,6 +271,8 @@ static INT64 ops_clock(UINT32 op, UINT64 arg, void *buf) {
 }
 static INT64 ops_window(caldera_process *p, UINT64 op, UINT64 a1, UINT64 a2, UINT64 a3) {
     winsrv *srv = caldera_gui_winsrv(); if (!srv) return CALDERA_E_NOSYS;
+    if (op == CALDERA_WIN_SNAPSHOT) return caldera_gui_snapshot(p->pid);
+    if (op == CALDERA_WIN_READ) return a1 > 0xFFFF || a2 > 0xFFFF ? CALDERA_E_INVAL : caldera_gui_read_rows(p, (UINT32)a1, (UINT32)a2, a3);
     if (op == CALDERA_WIN_CREATE) {
         char title[WIN_TITLE]; UINT32 n = 0;
         for (; n < WIN_TITLE - 1; ++n) { char ch; if (!caldera_process_copy_in(p, &ch, a3 + n, 1)) return CALDERA_E_FAULT; if (!ch) break; title[n] = ch; }

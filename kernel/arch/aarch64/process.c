@@ -644,7 +644,8 @@ static INT64 syscall_inner(caldera_process *p, UINT64 nr, const UINT64 a[6], con
         return CALDERA_E_INVAL;
     }
     case CALDERA_SYS_WINDOW:
-        if (!(p->flags & CALDERA_CAP_GUI)) return CALDERA_E_PERM;
+        if (a[0] == CALDERA_WIN_SNAPSHOT || a[0] == CALDERA_WIN_READ) { if (!(p->flags & CALDERA_CAP_SCREEN)) return CALDERA_E_PERM; }       /* reading the screen needs its own right, not the window right */
+        else if (!(p->flags & CALDERA_CAP_GUI)) return CALDERA_E_PERM;
         if (!ops->window) return CALDERA_E_NOSYS;
         if (a[0] == CALDERA_WIN_EVENT && a[3] && ops->sleep_ms && ops->now_ms) {                   /* wait for an event: poll in 5 ms steps, abandoned if the process is killed */
             UINT64 limit = a[3] > 60000 ? 60000 : a[3], start = ops->now_ms();

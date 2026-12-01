@@ -3,6 +3,7 @@
 #include "xhci.h"
 #include "../../crypto/sha256.h"
 #include "task.h"
+#include "irq.h"
 #include "clock.h"
 #include "../../input_core.h"
 #include "../../gfx/compositor.h"
@@ -33,6 +34,30 @@ static UINT64 stat_frames, stat_events;
 /* ---- the desktop session: the system disk stays mounted so user programs can be started and open windows ---- */
 static winsrv gui_srv; static int gui_active; static caldera_pmm *gui_pmm;
 winsrv *caldera_gui_winsrv(void) { return gui_active ? &gui_srv : 0; }
+/* Screenshots: the displayed frame is copied into a snapshot buffer (allocated on first use, one page-allocator block) in a single step with interrupts masked, so a screenshot never mixes two frames; the
+ * caller then reads it back in pieces as 0xRRGGBB words. The pointer is not part of the snapshot (it is drawn straight into the display), nor are pixels outside the visible width. */
+static UINT32 *snap; static UINT64 snap_pages; static UINT32 snap_w, snap_h, snap_owner;
+INT64 caldera_gui_snapshot(UINT32 pid) {
+    if (!gui_active || !gui_pmm) return CALDERA_E_NOSYS;
+    UINT64 need = ((UINT64)fb.width * fb.height * 4 + 4095) / 4096;
+    if (!snap) { snap = (UINT32 *)(UINTN)caldera_pmm_alloc_contiguous(gui_pmm, need); if (!snap) return CALDERA_E_NOMEM; snap_pages = need; }
+    caldera_irq_flags f = caldera_irq_save();
+    for (UINT32 y = 0; y < fb.height; ++y) {
+        const volatile uint32_t *src = fb.px + (UINT64)y * fb.stride; UINT32 *dst = snap + (UINT64)y * fb.width;
+        for (UINT32 x = 0; x < fb.width; ++x) { UINT32 v = src[x] & 0xFFFFFFu; dst[x] = fb.bgr ? ((v & 0xFF) << 16 | (v & 0xFF00) | (v >> 16)) : v; }
+    }
+    snap_w = fb.width; snap_h = fb.height; snap_owner = pid;
+    caldera_irq_restore(f);
+    return (INT64)((UINT64)snap_w << 16 | snap_h);
+}
+INT64 caldera_gui_read_rows(caldera_process *p, UINT32 y0, UINT32 rows, UINT64 uva) {
+    if (!snap || snap_owner != p->pid) return CALDERA_E_INVAL;                                   /* no snapshot of yours */
+    if (y0 >= snap_h || rows == 0) return CALDERA_E_INVAL;
+    if (rows > snap_h - y0) rows = snap_h - y0;
+    for (UINT32 r = 0; r < rows; ++r)
+        if (!caldera_process_copy_out(p, uva + (UINT64)r * snap_w * 4, snap + (UINT64)(y0 + r) * snap_w, (UINT64)snap_w * 4)) return CALDERA_E_FAULT;
+    return rows;
+}
 void caldera_gui_screen(UINT32 *w, UINT32 *h) { *w = gui_active ? (UINT32)comp.w : 0; *h = gui_active ? (UINT32)comp.h : 0; }
 static void *gui_alloc(uint64_t bytes) { UINT64 pages = (bytes + 4095) / 4096; return (void *)(UINTN)caldera_pmm_alloc_contiguous(gui_pmm, pages); }
 static void gui_free(void *p, uint64_t bytes) { caldera_pmm_free_range(gui_pmm, (UINT64)(UINTN)p, (bytes + 4095) / 4096); }
@@ -201,7 +226,7 @@ int caldera_compositor_run(caldera_pmm *pmm, const CALDERA_HANDOFF *h, void (*lo
             log_line(gp > 0 ? "started /BIN/GDEMO.ELF" : "could not start /BIN/GDEMO.ELF", "");
         }
         if (caldera_fat_stat(&sess_fs, "/ETC/TERM.ON", &gi) == FAT_OK) {
-            INT64 gp = caldera_exec("/BIN/TERM.ELF", 0, CALDERA_CAP_GUI | CALDERA_CAP_SPAWN | CALDERA_CAP_NET | CALDERA_CAP_DEBUG);
+            INT64 gp = caldera_exec("/BIN/TERM.ELF", 0, CALDERA_CAP_GUI | CALDERA_CAP_SPAWN | CALDERA_CAP_NET | CALDERA_CAP_DEBUG | CALDERA_CAP_SCREEN);
             log_line(gp > 0 ? "started /BIN/TERM.ELF" : "could not start /BIN/TERM.ELF", "");
         }
         if (caldera_fat_stat(&sess_fs, "/ETC/FILES.ON", &gi) == FAT_OK) {
@@ -224,6 +249,11 @@ int caldera_compositor_run(caldera_pmm *pmm, const CALDERA_HANDOFF *h, void (*lo
         if (caldera_fat_stat(&sess_fs, "/ETC/MON.ON", &gi) == FAT_OK) {
             INT64 gp = caldera_exec("/BIN/MON.ELF", 0, CALDERA_CAP_GUI | CALDERA_CAP_DEBUG);
             log_line(gp > 0 ? "started /BIN/MON.ELF" : "could not start /BIN/MON.ELF", "");
+        }
+        if (caldera_fat_stat(&sess_fs, "/ETC/SHOT.ON", &gi) == FAT_OK) {                              /* take a screenshot after 4 seconds, for the test harness */
+            static const char shot_args[] = { 's', 'h', 'o', 't', 0, '-', 'd', 0, '4', 0, '/', 'S', 'N', 'A', 'P', '.', 'P', 'N', 'G', 0 };
+            INT64 gp = caldera_exec_args("/BIN/SHOT.ELF", 4, shot_args, sizeof shot_args, CALDERA_CAP_SCREEN | CALDERA_CAP_DEBUG);
+            log_line(gp > 0 ? "started /BIN/SHOT.ELF" : "could not start /BIN/SHOT.ELF", "");
         }
         if (caldera_fat_stat(&sess_fs, "/ETC/SHELL.ON", &gi) == FAT_OK) {                        /* a program that is the desktop's top bar (the window role BAR) */
             INT64 gp = caldera_exec("/BIN/GBAR.ELF", 0, CALDERA_CAP_GUI | CALDERA_CAP_SHELL | CALDERA_CAP_DEBUG);

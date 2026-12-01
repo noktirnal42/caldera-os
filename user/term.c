@@ -43,7 +43,7 @@ int main(void) {
     if (sys_openpty(pty) != 0) { printf("term: no pseudo-terminal\n"); return 1; }
     char *shargs[] = { "sh", "-i", 0 };
     sys_dup2(0, 12); sys_dup2(1, 13); sys_dup2(2, 14); sys_dup2(pty[1], 0); sys_dup2(pty[1], 1); sys_dup2(pty[1], 2);
-    int64_t shpid = sys_spawn("/BIN/SH.ELF", shargs, CALDERA_CAP_SPAWN | CALDERA_CAP_NET);
+    int64_t shpid = sys_spawn("/BIN/SH.ELF", shargs, CALDERA_CAP_SPAWN | CALDERA_CAP_NET | CALDERA_CAP_SCREEN);
     sys_dup2(12, 0); sys_dup2(13, 1); sys_dup2(14, 2); sys_close(12); sys_close(13); sys_close(14); sys_close(pty[1]);
     if (shpid <= 0) { printf("term: could not start the shell (error %d)\n", (int)shpid); return 1; }
     tg_init(&grid);
