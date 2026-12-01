@@ -81,7 +81,9 @@ Everything below runs only on QEMU's ARM64 `virt` machine today. Nothing has run
 | Terminal | Partial (QEMU) | `user/term.c`: 80x24 text grid on a pty running `sh`, scrollback, Ctrl-C; no arrow keys, colours, resize or copy/paste (`tools/test-term.sh`) |
 | Calculator | Partial (QEMU) | `user/calc.c`: exact fixed-point decimal arithmetic checked against an independent Python reference; no scientific functions (no floating point at EL0) (`tools/test-calc.sh`) |
 | System monitor | Partial (QEMU) | `user/mon.c`: processes, memory, uptime, sorting; no kill, no CPU accounting (`tools/test-mon.sh`) |
-| Screenshot, backup | Not started | |
+| Screenshot | Partial (QEMU) | `user/shot.c` + the `SNAPSHOT`/`READ` syscalls: whole-desktop PNG, pixel-identical to QEMU's own screendump (`tools/test-shot.sh`); no region or window capture, no keyboard shortcut, no clipboard |
+| Image viewer | Partial (QEMU) | `user/view.c`: PNG only, shrink-to-fit, folder browsing (`tools/test-view.sh`); no zoom or pan, no other formats |
+| Backup | Not started | |
 | Developer tools: compiler/toolchain, debugger, package build system | Not started (the planned Codex, Claude and OpenCode desktop apps are Electron/native apps and need a browser-class runtime) |
 
 ## 7. Why this is a long road, honestly

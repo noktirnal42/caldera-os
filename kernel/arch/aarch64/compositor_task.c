@@ -255,6 +255,15 @@ int caldera_compositor_run(caldera_pmm *pmm, const CALDERA_HANDOFF *h, void (*lo
             INT64 gp = caldera_exec_args("/BIN/SHOT.ELF", 4, shot_args, sizeof shot_args, CALDERA_CAP_SCREEN | CALDERA_CAP_DEBUG);
             log_line(gp > 0 ? "started /BIN/SHOT.ELF" : "could not start /BIN/SHOT.ELF", "");
         }
+        if (caldera_fat_stat(&sess_fs, "/ETC/VIEW.ON", &gi) == FAT_OK) {                              /* the marker file's text is the image to open (default /SNAP.PNG) */
+            static char vpath[64]; UINT32 got = 0; for (int i = 0; i < 64; ++i) vpath[i] = 0;
+            if (caldera_fat_read(&sess_fs, "/ETC/VIEW.ON", 0, vpath, 60, &got) != FAT_OK) got = 0;
+            while (got && (vpath[got - 1] == '\n' || vpath[got - 1] == '\r' || vpath[got - 1] == ' ')) vpath[--got] = 0;
+            static char vargs[80]; int n = 0; for (const char *q = "view"; *q; ++q) vargs[n++] = *q; vargs[n++] = 0; UINT32 argc = 1;
+            if (got && vpath[0] == '/') { for (UINT32 i = 0; i < got; ++i) vargs[n++] = vpath[i]; vargs[n++] = 0; argc = 2; }
+            INT64 gp = caldera_exec_args("/BIN/VIEW.ELF", argc, vargs, (UINT32)n, CALDERA_CAP_GUI | CALDERA_CAP_DEBUG);
+            log_line(gp > 0 ? "started /BIN/VIEW.ELF" : "could not start /BIN/VIEW.ELF", "");
+        }
         if (caldera_fat_stat(&sess_fs, "/ETC/SHELL.ON", &gi) == FAT_OK) {                        /* a program that is the desktop's top bar (the window role BAR) */
             INT64 gp = caldera_exec("/BIN/GBAR.ELF", 0, CALDERA_CAP_GUI | CALDERA_CAP_SHELL | CALDERA_CAP_DEBUG);
             log_line(gp > 0 ? "started /BIN/GBAR.ELF" : "could not start /BIN/GBAR.ELF", "");

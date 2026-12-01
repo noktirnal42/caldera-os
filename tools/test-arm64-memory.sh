@@ -38,6 +38,12 @@ python3 -I tools/gen_calc_vectors.py build/calc_vectors.txt 6000 5
 clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g -O1 tests/cmodel_test.c user/cmodel.c -o build/tests/cmodel_test
 build/tests/cmodel_test build/calc_vectors.txt
 clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g -O1 tests/mmodel_test.c user/mmodel.c -o build/tests/mmodel_test
+python3 -I tools/gen_inflate_vectors.py build/inflate_vectors.txt 500 1
+clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g -O1 tests/inflate_test.c user/inflate.c -o build/tests/inflate_test
+build/tests/inflate_test build/inflate_vectors.txt
+mkdir -p build/pngc && python3 -I tools/gen_png_corpus.py build/pngc 3 > /dev/null
+clang -std=c11 -Wall -Wextra -Werror -Wno-unused-variable -fsanitize=address,undefined -fno-sanitize-recover=all -g -O1 tests/pngr_test.c user/pngr.c user/inflate.c -o build/tests/pngr_test
+build/tests/pngr_test build/pngc
 mkdir -p build/pngw && clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g -O1 tests/pngw_test.c user/pngw.c -o build/tests/pngw_test && build/tests/pngw_test build/pngw > /dev/null && python3 -I tools/verify_png.py build/pngw build/pngw/manifest.txt
 build/tests/mmodel_test
 build/tests/smodel_test

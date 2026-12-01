@@ -145,6 +145,14 @@ int main(void) {
         r0.kind = INPUT_EV_POINTER_UP; caldera_comp_handle(&d, &r0); assert(caldera_comp_sync_clients(&d) == 0);
         w3 = wm_get(&d.wm, d.cl[0].wm_id); assert(winsrv_pop_event(&srv, cid, 42, &o) == 1 && o.kind == WIN_EV_RESIZE && o.x == w3->w - 2 && o.y == w3->h - d.wm.title_h - 2 && o.x == 240 && o.y == 150 + 0);
         assert(winsrv_pop_event(&srv, cid, 42, &o) == 0); caldera_comp_sync_clients(&d); assert(winsrv_pop_event(&srv, cid, 42, &o) == 0); }
+      /* the program resizes its own picture (a viewer opening a bigger image): the window follows, and the program is not told it was resized */
+      { while (winsrv_pop_event(&srv, cid, 42, &o) == 1) {} const wm_window *wr = wm_get(&d.wm, d.cl[0].wm_id); int ow = wr->w, oh = wr->h, ox0 = wr->x, oy0 = wr->y;
+        assert(winsrv_resize(&srv, cid, 42, 400, 300) && caldera_comp_sync_clients(&d) == 1); wr = wm_get(&d.wm, d.cl[0].wm_id);
+        assert(wr->w == 402 && wr->h == 300 + d.wm.title_h + 2 && (wr->w != ow || wr->h != oh) && winsrv_pop_event(&srv, cid, 42, &o) == 0 && !caldera_comp_sync_clients(&d) && winsrv_pop_event(&srv, cid, 42, &o) == 0);
+        assert(winsrv_resize(&srv, cid, 42, 200, 120) && caldera_comp_sync_clients(&d) == 1 && wm_get(&d.wm, d.cl[0].wm_id)->w == 202 && winsrv_pop_event(&srv, cid, 42, &o) == 0);
+        assert(winsrv_resize(&srv, cid, 42, WIN_MAX_W, WIN_MAX_H) && caldera_comp_sync_clients(&d) == 1 && wm_get(&d.wm, d.cl[0].wm_id)->w <= W && winsrv_pop_event(&srv, cid, 42, &o) == 0);        /* bigger than the screen: clamped, still no event */
+        assert(winsrv_resize(&srv, cid, 42, 202, 160) && caldera_comp_sync_clients(&d) == 1 && winsrv_resize(&srv, cid, 42, 202, 180) && caldera_comp_sync_clients(&d) == 1 && wm_get(&d.wm, d.cl[0].wm_id)->h == 180 + d.wm.title_h + 2);      /* a change of height alone is followed too */
+        assert(winsrv_resize(&srv, cid, 42, 240, 150) && caldera_comp_sync_clients(&d) == 1); while (winsrv_pop_event(&srv, cid, 42, &o) == 1) {} wm_move_to(&d.wm, d.cl[0].wm_id, ox0, oy0); }
       /* a click on its title bar moves the window and sends the client nothing; FIELD gets no typing while the client is focused */
       { input_event t = { INPUT_EV_POINTER_DOWN, bx + 20, by - 8, 0, 0, 0, 0 }; caldera_comp_handle(&d, &t); assert(winsrv_pop_event(&srv, cid, 42, &o) == 0 && !d.capture); t.kind = INPUT_EV_POINTER_UP; caldera_comp_handle(&d, &t); }
       /* closing from the title bar closes it in the server too; a client closing its own window removes it from the screen */

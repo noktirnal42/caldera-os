@@ -41,7 +41,7 @@ int caldera_comp_sync_clients(caldera_comp *c) {
         win_client *w = &c->srv->w[i]; if (!w->used) continue;
         int known = 0; for (int k = 0; k < c->ncl; ++k) known |= c->cl[k].cid == w->id; if (known || c->ncl >= WIN_MAX) continue;
         int n = c->ncl, id = wm_add(&c->wm, 90 + 28 * n, 90 + 24 * n, w->w + 2, w->h + c->wm.title_h + 2, w->title);
-        if (id) { const wm_window *nw = wm_get(&c->wm, id); c->cl[c->ncl].wm_id = id; c->cl[c->ncl].cid = w->id; c->cl[c->ncl].nw = nw->w - 2; c->cl[c->ncl].nh = nw->h - c->wm.title_h - 2; c->cl[c->ncl].role = WM_ROLE_NORMAL; c->cl[c->ncl].close_pending = 0; ++c->ncl; changed = 1; }
+        if (id) { const wm_window *nw = wm_get(&c->wm, id); c->cl[c->ncl].wm_id = id; c->cl[c->ncl].cid = w->id; c->cl[c->ncl].nw = nw->w - 2; c->cl[c->ncl].nh = nw->h - c->wm.title_h - 2; c->cl[c->ncl].role = WM_ROLE_NORMAL; c->cl[c->ncl].close_pending = 0; c->cl[c->ncl].pw = w->w; c->cl[c->ncl].ph = w->h; ++c->ncl; changed = 1; }
     }
     if (c->wm.dismissed) { uint32_t cid = client_of(c, c->wm.dismissed); if (cid) { win_event e = { WIN_EV_CLOSE, 0, 0, 0, 0 }; winsrv_push_event(c->srv, cid, &e); } c->wm.dismissed = 0; }
     for (int i = 0; i < c->ncl; ++i) {                                                              /* a program asked for a role (bar, dock, popup, dialog), or a chromeless picture changed size */
@@ -52,6 +52,16 @@ int caldera_comp_sync_clients(caldera_comp *c) {
             if (wm_set_role(&c->wm, c->cl[i].wm_id, w->role, w->role_x, w->role_y, w->w, w->h)) { c->cl[i].role = w->role; changed = 1; }
             else { w->role = c->cl[i].role; }                                                       /* refused (a second bar): the program keeps what it had */
             if (chromeless) { c->cl[i].nw = w->w; c->cl[i].nh = w->h; }
+        }
+    }
+    for (int i = 0; i < c->ncl; ++i) {                                                              /* the program changed its own picture size (a viewer opening a bigger image): the framed window follows it */
+        win_client *w = winsrv_get(c->srv, c->cl[i].cid, WIN_ANY_OWNER); const wm_window *ww = wm_get(&c->wm, c->cl[i].wm_id);
+        if (!w || !ww || w->role == WM_ROLE_BAR || w->role == WM_ROLE_DOCK || w->role == WM_ROLE_POPUP) continue;
+        if (w->w != c->cl[i].pw || w->h != c->cl[i].ph) {
+            c->cl[i].pw = w->w; c->cl[i].ph = w->h;
+            wm_resize_to(&c->wm, c->cl[i].wm_id, w->w + 2, w->h + c->wm.title_h + 2);
+            ww = wm_get(&c->wm, c->cl[i].wm_id); c->cl[i].nw = ww->w - 2; c->cl[i].nh = ww->h - c->wm.title_h - 2;      /* what the program was last told: no RESIZE event for a change it made itself */
+            changed = 1;
         }
     }
     for (int i = 0; i < c->ncl; ++i) {                                                              /* the user resized a window: tell its program (once the drag has ended) */
