@@ -89,6 +89,12 @@ static int test_read_only(caldera_vblk *vb, UINT8 *buf, UINT8 *buf2) {
     return ok;
 }
 
+/* Only the two disks tools/make-virtio-test-disks.py makes are test disks (sector 0 holds the pattern, or the read-only marker); any other block device (the ESP's disk on PCI when it could not be mounted, a disk
+ * the installer may write to, a real disk) is left alone: no test ever writes to it. */
+static int is_test_disk(caldera_vblk *vb, UINT8 *buf) {
+    return caldera_vblk_read(vb, 0, 1, buf) == VBLK_OK && (vb->read_only ? (buf[0] == 'C' && buf[1] == 'A' && buf[2] == 'L' && matches(buf, 0, 1, 1)) : matches(buf, 0, 1, 0));
+}
+
 UINT32 caldera_virtio_probe_all(caldera_pmm *pmm, caldera_virtio_report *report) {
     caldera_virtio_report r = {0};
     UINT32 failures = 0;
@@ -118,10 +124,7 @@ UINT32 caldera_virtio_probe_all(caldera_pmm *pmm, caldera_virtio_report *report)
             caldera_vblk_shutdown(&vb);
             continue;
         }
-        {   /* only the two disks tools/make-virtio-test-disks.py makes are test disks (sector 0 holds the pattern, or the read-only marker); any other block device (the ESP's disk on PCI when it could not be mounted, a real disk) is left alone */
-            int is_test = caldera_vblk_read(&vb, 0, 1, buf) == VBLK_OK && (vb.read_only ? (buf[0] == 'C' && buf[1] == 'A' && buf[2] == 'L' && matches(buf, 0, 1, 1)) : matches(buf, 0, 1, 0));
-            if (!is_test) { say("CALDERA ARM64:   not one of the test disks: left alone\r\n"); caldera_vblk_shutdown(&vb); continue; }
-        }
+        if (!is_test_disk(&vb, buf)) { say("CALDERA ARM64:   not one of the test disks: left alone\r\n"); caldera_vblk_shutdown(&vb); continue; }
         int ok = vb.read_only ? test_read_only(&vb, buf, buf2) : test_read_write(&vb, buf, buf2, &r.sectors_checked);
         if (ok) { if (vb.read_only) ++r.read_only_ok; else ++r.block_ok; }
         else { say("CALDERA ARM64:   block test failed\r\n"); ++failures; }
@@ -186,7 +189,7 @@ int caldera_virtio_irq_test(caldera_pmm *pmm, caldera_virtio_irq_report *report)
         if (bd2.pci) continue;
         job.mmio.base = (volatile UINT8 *)(UINTN)(VIRT_VIRTIO_BASE + bd2.slot * VIRT_VIRTIO_STRIDE); job.slot = bd2.slot;
         if (caldera_vblk_init(&job.vb, &MMIO_OPS, &job.mmio, pmm) != VBLK_OK) continue;
-        if (job.vb.read_only || caldera_disk_is_gpt(&job.vb, (UINT8 *)(UINTN)job.vb.dma + 512)) { caldera_vblk_shutdown(&job.vb); continue; }
+        if (job.vb.read_only || caldera_disk_is_gpt(&job.vb, (UINT8 *)(UINTN)job.vb.dma + 512) || !is_test_disk(&job.vb, (UINT8 *)(UINTN)job.vb.dma + 512)) { caldera_vblk_shutdown(&job.vb); continue; }
         found = 1;
     }
     if (!found) return 0;

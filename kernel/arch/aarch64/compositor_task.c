@@ -14,6 +14,7 @@
 #include "process_kernel.h"
 #include "../../fat.h"
 #include "../../gpt.h"
+#include "installer.h"
 
 static caldera_vinput devs[4];
 static unsigned ndevs, nusb, usb_base;
@@ -60,6 +61,7 @@ static void gui_unmap(const win_client *c) {
 static caldera_vblk sess_vb; static caldera_blockdev sess_disk, sess_part; static caldera_blockview sess_view; static caldera_fat sess_fs; static caldera_gpt sess_gpt;
 static int sess_rd(void *c, UINT64 s, UINT32 n, void *b) { return caldera_vblk_read(c, s, n, b) == VBLK_OK ? 0 : -1; }
 static int sess_wr(void *c, UINT64 s, UINT32 n, const void *b) { return caldera_vblk_write(c, s, n, b) == VBLK_OK ? 0 : -1; }
+static const void *sess_dev_ctx;
 static int mount_session_volume(caldera_pmm *pmm) {
     caldera_vbus_dev bbd;
     for (unsigned nth = 0; caldera_vbus_find(VIRTIO_ID_BLOCK, nth, &bbd); ++nth) {
@@ -67,7 +69,7 @@ static int mount_session_volume(caldera_pmm *pmm) {
         if (!caldera_disk_is_gpt(&sess_vb, (UINT8 *)(UINTN)sess_vb.dma + 512)) { caldera_vblk_shutdown(&sess_vb); continue; }
         sess_disk = (caldera_blockdev){ &sess_vb, sess_rd, sess_vb.read_only ? 0 : sess_wr, sess_vb.capacity };
         if (caldera_gpt_read(&sess_disk, &sess_gpt) == GPT_OK && sess_gpt.count >= 1 &&
-            caldera_blockdev_window(&sess_part, &sess_view, &sess_disk, sess_gpt.parts[0].first_lba, sess_gpt.parts[0].last_lba - sess_gpt.parts[0].first_lba + 1) && caldera_fat_mount(&sess_fs, &sess_part) == FAT_OK) return 1;
+            caldera_blockdev_window(&sess_part, &sess_view, &sess_disk, sess_gpt.parts[0].first_lba, sess_gpt.parts[0].last_lba - sess_gpt.parts[0].first_lba + 1) && caldera_fat_mount(&sess_fs, &sess_part) == FAT_OK) { sess_dev_ctx = bbd.ctx; return 1; }
         caldera_vblk_shutdown(&sess_vb);
     }
     return 0;
@@ -203,6 +205,7 @@ int caldera_compositor_run(caldera_pmm *pmm, const CALDERA_HANDOFF *h, void (*lo
     { char buf[96]; unsigned i = 0; const char *p = "running at "; for (; *p; ++p) buf[i++] = *p; put_num(buf, &i, h->Width); buf[i++] = 'x'; put_num(buf, &i, h->Height); const char *q = ", input devices: "; for (; *q; ++q) buf[i++] = *q; put_num(buf, &i, ndevs + nusb); buf[i] = 0; log_line(buf, ""); }
     gui_pmm = pmm;
     if (mount_session_volume(pmm)) {
+        caldera_installer_run(pmm, &sess_fs, sess_dev_ctx, log_line);                             /* only if a disk marked as an install target is attached; before any program can touch the volume */
         winsrv_init(&gui_srv, gui_alloc, gui_free); gui_srv.unmap = gui_unmap; caldera_comp_set_winsrv(&comp, &gui_srv); gui_active = 1;
         caldera_exec_set_volume(&sess_fs, pmm);
         log_line("desktop session: system disk mounted, programs may open windows", "");

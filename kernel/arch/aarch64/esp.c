@@ -20,6 +20,7 @@ void caldera_boot_set_slot(char slot, int trial) { running = slot == 'B' ? 'B' :
 char caldera_boot_slot(void) { return running; }
 int caldera_boot_is_trial(void) { return running_trial; }
 int caldera_esp_available(void) { return ready && writable; }
+caldera_fat *caldera_esp_fs(void) { return ready ? &fs : 0; }
 
 int caldera_esp_init(caldera_pmm *pmm, UINT64 ecam_base, UINT64 ecam_size) {
     ready = 0;

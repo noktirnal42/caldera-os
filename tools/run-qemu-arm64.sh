@@ -51,6 +51,8 @@ if [[ -n "${CALDERA_PCI_ONLY:-}" ]]; then
     NET_ARGS[i]="${NET_ARGS[i]/virtio-keyboard-device/virtio-keyboard-pci,disable-legacy=on}"; NET_ARGS[i]="${NET_ARGS[i]/virtio-tablet-device/virtio-tablet-pci,disable-legacy=on}"; NET_ARGS[i]="${NET_ARGS[i]/virtio-mouse-device/virtio-mouse-pci,disable-legacy=on}"
   done
 fi
+# CALDERA_INSTALL_TARGET=/path/to/disk.img attaches a blank disk (its first sector holds the marker CALDERA-INSTALL-TARGET, see tools/test-install.sh) that the kernel installs the running system onto
+[[ -n "${CALDERA_INSTALL_TARGET:-}" ]] && VIRTIO_ARGS+=(-drive if=none,id=vinst,format=raw,file="$CALDERA_INSTALL_TARGET" -device virtio-blk-device,drive=vinst)
 # CALDERA_QMP=/path/to/socket exposes the QMP control socket (tools/qemu_input.py injects keyboard and pointer events through it)
 QMP_ARGS=()
 [[ -n "${CALDERA_QMP:-}" ]] && QMP_ARGS=(-qmp "unix:$CALDERA_QMP,server,nowait")

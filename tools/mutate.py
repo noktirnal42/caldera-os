@@ -16,8 +16,9 @@ for f, old, new in spec["muts"]:
         if r.returncode: res = 'COMPILE-ERROR ' + r.stderr[:300]
         else:
             if spec.get("pre"): subprocess.run(spec["pre"], shell=True, check=True)       # e.g. restore a pristine disk image the test writes to
-            r = subprocess.run([spec["exe"], *spec["args"]], capture_output=True, text=True, timeout=900); res = 'caught' if r.returncode else 'SURVIVED'
-            if res == 'SURVIVED' and spec.get("post") and subprocess.run(spec["post"], shell=True, capture_output=True).returncode: res = 'caught'         # e.g. an independent decoder rejects what the test wrote
+            try: r = subprocess.run([spec["exe"], *spec["args"]], capture_output=True, text=True, timeout=spec.get("timeout", 900)); res = 'caught' if r.returncode else 'SURVIVED'
+            except subprocess.TimeoutExpired: r = None; res = 'caught'          # a mutant that hangs is caught too
+            if res == 'SURVIVED' and r is not None and spec.get("post") and subprocess.run(spec["post"], shell=True, capture_output=True).returncode: res = 'caught'         # e.g. an independent decoder rejects what the test wrote
     finally:
         shutil.copy(f + '.orig', f); os.remove(f + '.orig')
     if res != 'caught': bad += 1
