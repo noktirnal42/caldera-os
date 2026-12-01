@@ -69,23 +69,34 @@ static int write_cfg(const caldera_bootcfg *cfg) {
     return r == FAT_OK && caldera_vblk_flush(&vb) == VBLK_OK ? 0 : -2;
 }
 
+/* Slot A from the legacy layout: copy KERNEL.BIN to KERNELA.BIN on volume `f` and record its SHA-256 in `cfg` (the loader refuses a slot whose file does not match). 0, or -1. */
+static int slots_from_legacy(caldera_fat *f, caldera_bootcfg *cfg) {
+    static UINT8 chunk[4096]; caldera_sha256_ctx c; caldera_sha256_init(&c); UINT64 off = 0; UINT32 got = 0; caldera_fat_info info;
+    if (caldera_fat_stat(f, "/EFI/CALDERA/KERNEL.BIN", &info) != FAT_OK) return -1;
+    UINT32 lenA = info.size;
+    for (; off < lenA; off += got) { if (caldera_fat_read(f, "/EFI/CALDERA/KERNEL.BIN", off, chunk, sizeof chunk, &got) != FAT_OK || !got) return -1; caldera_sha256_update(&c, chunk, got); }
+    UINT8 h[32]; caldera_sha256_final(&c, h);
+    cfg->has_hash[0] = 1; for (int i = 0; i < 32; ++i) cfg->hash[0][i] = h[i];
+    caldera_fat_remove(f, "/EFI/CALDERA/KERNELA.BIN");
+    if (caldera_fat_write_file(f, "/EFI/CALDERA/KERNELA.BIN", "", 0) != FAT_OK) return -1;
+    for (off = 0; off < lenA; off += got) { UINT32 w = 0; if (caldera_fat_read(f, "/EFI/CALDERA/KERNEL.BIN", off, chunk, sizeof chunk, &got) != FAT_OK || !got) return -1; if (caldera_fat_write_at(f, "/EFI/CALDERA/KERNELA.BIN", off, chunk, got, &w) != FAT_OK || w != got) return -1; }
+    return 0;
+}
+/* A freshly installed ESP starts in the slot layout: KERNELA.BIN and a BOOT.CFG (active A, its hash) next to the legacy KERNEL.BIN, so the first kernel update is a normal staging with rollback. 0 (also when the
+ * volume has no kernel: nothing to record), or -1. */
+int caldera_esp_prepare_slots(struct caldera_fat *f) {
+    caldera_fat_info info; if (caldera_fat_stat(f, "/EFI/CALDERA/KERNEL.BIN", &info) != FAT_OK) return 0;
+    caldera_bootcfg cfg; bootcfg_default(&cfg);
+    if (slots_from_legacy(f, &cfg) != 0) return -1;
+    static char text[BOOTCFG_MAX_BYTES + 1]; UINT32 n = (UINT32)bootcfg_format(&cfg, text, sizeof text); if (!n) return -1;
+    return caldera_fat_write_file(f, CFG_PATH, text, n) == FAT_OK ? 0 : -1;
+}
+
 int caldera_esp_stage(const void *kernel, UINT32 len, unsigned tries, char *slot) {
     if (!caldera_esp_available()) return -1;
     if (!kernel || len < 64 || len > 0x80000 || tries < 1 || tries > BOOTCFG_MAX_TRIES) return -2;       /* the loader refuses kernels over 512 KiB too */
     caldera_bootcfg cfg; int had = caldera_esp_read_cfg(&cfg);
-    if (!had) {                                                                                           /* first use: slot A is the legacy KERNEL.BIN; record it with its hash */
-        static UINT8 chunk[4096]; caldera_sha256_ctx c; caldera_sha256_init(&c); UINT64 off = 0; UINT32 got = 0; caldera_fat_info info;
-        if (caldera_fat_stat(&fs, "/EFI/CALDERA/KERNEL.BIN", &info) != FAT_OK) return -3;
-        UINT32 lenA = info.size;
-        /* slot A must exist as KERNELA.BIN for the loader's slot logic: the legacy file is copied below */
-        for (; off < lenA; off += got) { if (caldera_fat_read(&fs, "/EFI/CALDERA/KERNEL.BIN", off, chunk, sizeof chunk, &got) != FAT_OK || !got) return -3; caldera_sha256_update(&c, chunk, got); }
-        UINT8 h[32]; caldera_sha256_final(&c, h);
-        cfg.has_hash[0] = 1; for (int i = 0; i < 32; ++i) cfg.hash[0][i] = h[i];
-        /* copy KERNEL.BIN to KERNELA.BIN in 4 KiB pieces */
-        caldera_fat_remove(&fs, "/EFI/CALDERA/KERNELA.BIN");
-        if (caldera_fat_write_file(&fs, "/EFI/CALDERA/KERNELA.BIN", "", 0) != FAT_OK) return -3;
-        for (off = 0; off < lenA; off += got) { UINT32 w = 0; if (caldera_fat_read(&fs, "/EFI/CALDERA/KERNEL.BIN", off, chunk, sizeof chunk, &got) != FAT_OK || !got) return -3; if (caldera_fat_write_at(&fs, "/EFI/CALDERA/KERNELA.BIN", off, chunk, got, &w) != FAT_OK || w != got) return -3; }
-    }
+    if (!had && slots_from_legacy(&fs, &cfg) != 0) return -3;                                              /* first use: slot A is the legacy KERNEL.BIN; record it with its hash */
     char target = cfg.active == 'A' ? 'B' : 'A';
     UINT8 digest[32]; caldera_sha256(kernel, len, digest);
     char path[] = "/EFI/CALDERA/KERNELX.BIN"; path[19] = target;

@@ -9,6 +9,7 @@
  *   pkg info NAME          the installed manifest
  *   pkg verify NAME        re-check the record's signature and every installed file against it (finds modified or missing files)
  *   pkg remove NAME        delete the package's files and its record
+ *   pkg run NAME [ARGS]    verify the package (signature and every file), then start /APPS/NAME/NAME.ELF with exactly the capabilities its signed manifest declares (and no more than pkg itself has)
  * The record /ETC/PKG/NAME.REC is the exact signed header + manifest + signature that was installed. Honest limits: the swap is a rename of directories, not a
  * transaction (a power cut between the two renames leaves /APPS/NAME.OLD beside /APPS/NAME.NEW; the next install or remove cleans both up); declared capabilities are
  * recorded and shown, but programs are not yet launched with only those capabilities; an installed package cannot be told to run itself (no launcher yet). */
@@ -137,6 +138,15 @@ static int do_remove(const char *name) {
     sys_unlink(rp);
     printf("pkg: removed %s\n", M.name); return 0;
 }
+static int do_run(const char *name, char **args) {
+    if (do_verify(name) != 0) { eprintf("pkg: not starting %s: it does not verify\n", name); return 1; }          /* M holds the verified manifest now */
+    char path[CALDERA_PATH_MAX]; app_dir(path, M.name, "/"); strcat(path, M.name); strcat(path, ".ELF");
+    caldera_user_stat st; if (sys_stat(path, &st) < 0) { eprintf("pkg: %s has no %s.ELF to run\n", M.name, M.name); return 1; }
+    char caps[40]; printf("pkg: starting %s with capabilities: %s\n", path, cap_text(M.caps, caps));
+    int64_t pid = sys_spawn(path, args, M.caps), status = -1;
+    if (pid <= 0) { eprintf("pkg: could not start %s (error %d)\n", path, (int)pid); return 1; }
+    sys_wait((uint64_t)pid, &status); printf("pkg: %s exited with status %d\n", M.name, (int)status); return (int)status;
+}
 static int do_info(const char *name) {
     if (load_keys()) return 1;
     int fd = open_record(name); if (fd < 0) return 1;
@@ -164,7 +174,8 @@ int main(int argc, char **argv) {
     if (argc == 3 && !strcmp(argv[1], "verify")) return do_verify(argv[2]);
     if (argc == 3 && !strcmp(argv[1], "remove")) return do_remove(argv[2]);
     if (argc == 3 && !strcmp(argv[1], "info")) return do_info(argv[2]);
+    if (argc >= 3 && !strcmp(argv[1], "run")) { char *a[8]; int n = 0; a[n++] = argv[2]; for (int i = 3; i < argc && n < 7; ++i) a[n++] = argv[i]; a[n] = 0; return do_run(argv[2], a); }
     if (argc == 2 && !strcmp(argv[1], "list")) return do_list();
-    eprintf("usage: pkg install FILE.CAP | list | info NAME | verify NAME | remove NAME\n");
+    eprintf("usage: pkg install FILE.CAP | list | info NAME | verify NAME | run NAME [ARGS] | remove NAME\n");
     return 2;
 }

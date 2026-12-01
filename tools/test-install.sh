@@ -59,8 +59,8 @@ PY
 )
 mcopy -s -m -i "$WORK/esp.img@@$ESPOFF" :: "$WORK/t/se/" 2>/dev/null; mcopy -s -m -i "$WORK/good.img@@$((2048 * 512))" :: "$WORK/t/de/" 2>/dev/null
 mcopy -s -m -i "build/arm64/virtio-fs.img@@$OFFSET" :: "$WORK/t/ss/" 2>/dev/null; mcopy -s -m -i "$WORK/good.img@@$((83968 * 512))" :: "$WORK/t/ds/" 2>/dev/null
-if R="$(python3 -I tools/compare_trees.py "$WORK/t/se" "$WORK/t/de")"; then ok "ESP copy: ${R#ok:   }"; else bad "ESP copy differs: $R"; fi
-if R="$(python3 -I tools/compare_trees.py "$WORK/t/ss" "$WORK/t/ds" --only-src big.bin --only-dst KERNEL.TXT --ignore-contents HELLO.TXT)"; then ok "system copy (the running system is what is copied, so the files its own boot tests changed on the snapshot differ from the pristine image: big.bin removed, KERNEL.TXT added, HELLO.TXT rewritten): ${R#ok:   }"; else bad "system copy differs: $R"; fi
+if R="$(python3 -I tools/compare_trees.py "$WORK/t/se" "$WORK/t/de" --only-dst EFI/CALDERA/BOOT.CFG --only-dst EFI/CALDERA/KERNELA.BIN)"; then ok "ESP copy (plus BOOT.CFG and KERNELA.BIN, the slot layout the installer adds): ${R#ok:   }"; else bad "ESP copy differs: $R"; fi
+if R="$(python3 -I tools/compare_trees.py "$WORK/t/ss" "$WORK/t/ds" --only-src big.bin --only-dst KERNEL.TXT --only-dst ETC/SETUP.ON --ignore-contents HELLO.TXT)"; then ok "system copy (the running system is what is copied, so the files its own boot tests changed on the snapshot differ from the pristine image: big.bin removed, KERNEL.TXT added, HELLO.TXT rewritten, /ETC/SETUP.ON added for the first-run assistant): ${R#ok:   }"; else bad "system copy differs: $R"; fi
 cp "$WORK/good.img" "$ROOT_DIR/build/install-disk.img"          # the installed disk, for tools/test-install-boot.sh
 [[ -f "$OUT/desktop-after-install.png" ]] && ok "desktop screenshot saved ($OUT/desktop-after-install.png)" || bad "no screenshot"
 print -- "-- 2. disks that must not be touched"

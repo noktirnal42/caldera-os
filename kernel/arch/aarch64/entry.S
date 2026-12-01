@@ -27,6 +27,30 @@ _start:
 8:  .asciz "CALDERA ARM64: the boot loader reserved too little memory for this kernel: update the loader (BOOTAA64.EFI) first\r\n"
     .balign 4
 
+.global caldera_secondary_entry
+caldera_secondary_entry:                  /* a processor started by PSCI CPU_ON: x0 = the address of its caldera_smp_boot record; MMU off, interrupts masked */
+    msr daifset, #0xf
+    ldr x6, [x0, #0]                      /* sp */
+    ldr x1, [x0, #8]                      /* ttbr0 */
+    ldr x2, [x0, #16]                     /* tcr */
+    ldr x3, [x0, #24]                     /* mair */
+    ldr x4, [x0, #32]                     /* sctlr */
+    ldr x5, [x0, #40]                     /* vbar */
+    msr mair_el1, x3
+    msr tcr_el1, x2
+    msr ttbr0_el1, x1
+    isb
+    tlbi vmalle1
+    dsb nsh
+    isb
+    msr sctlr_el1, x4                     /* the MMU and caches on, with the boot processor's tables: the kernel is identity mapped */
+    isb
+    msr vbar_el1, x5
+    mov sp, x6
+    bl caldera_secondary_main
+1:  wfe
+    b 1b
+
 .section .text.vectors,"ax"
 .align 11
 .global caldera_vectors

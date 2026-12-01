@@ -17,4 +17,5 @@ typedef struct { UINT64 irqs, waits, requests, state; UINT32 slot; } caldera_vir
 /* Interrupt-driven block I/O: a task reads and writes a disk while sleeping until the device's interrupt (SPI 48 + slot)
  * wakes it, with the polling fallback disabled. Returns 1 if every transfer was correct and interrupts actually did the waking. */
 int caldera_virtio_irq_test(caldera_pmm *pmm, caldera_virtio_irq_report *report);
+int caldera_virtio_msi_test(caldera_pmm *pmm, caldera_virtio_irq_report *report);   /* the same over PCI: a virtio PCI test disk, with its MSI-X interrupt delivered through a GICv2m frame; 0 if there is no such disk or no frame */
 #endif

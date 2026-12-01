@@ -102,6 +102,7 @@ static void draw(void) {
         caldera_sysinfo si; if (sys_sysinfo(&si) == 0) {
             char t[40];
             line(50, "SYSTEM", "CALDERA OS - AARCH64");
+            { char hn[28] = "NOT SET"; int64_t hfd = sys_open("/ETC/HOSTNAME", CALDERA_O_RDONLY); if (hfd >= 0) { int64_t hn_n = sys_read((int)hfd, hn, 24); sys_close((int)hfd); if (hn_n > 0) { while (hn_n > 0 && (hn[hn_n - 1] == '\n' || hn[hn_n - 1] == '\r')) --hn_n; hn[hn_n] = 0; for (int q = 0; hn[q]; ++q) if (hn[q] >= 'a' && hn[q] <= 'z') hn[q] = (char)(hn[q] - 32); } } line(170, "COMPUTER NAME", hn); }
             udec(buf, si.abi_version); line(70, "ABI VERSION", buf);
             sm_fmt_uptime(si.uptime_ms, buf); line(90, "UPTIME", buf);
             fm_format_size((uint32_t)(si.mem_total > 0xFFFFFFFFull ? 0xFFFFFFFFu : si.mem_total), t); int n = 0; for (; t[n]; ++n) buf[n] = t[n]; memcpy(buf + n, " TOTAL, ", 9); n += 8;

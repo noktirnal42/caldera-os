@@ -4,6 +4,8 @@
 #include "irq.h"
 #include "fs_test.h"
 #include "task.h"
+#include "virtio_pci.h"
+#include "platform_kernel.h"
 
 extern void caldera_console_write(const char *text, UINT64 length);
 #define VIRT_VIRTIO_BASE 0x0a000000ULL
@@ -143,7 +145,7 @@ typedef struct {
     caldera_pmm *pmm;
     caldera_vblk vb;
     mmio_t mmio;
-    UINT32 slot;
+    UINT32 slot; int msi;
     volatile UINT64 irqs;
     int ok, ran;
 } irq_job;
@@ -151,7 +153,7 @@ static irq_job job;
 
 static void blk_irq(void *ctx) {                       /* pre phase: acknowledge the device, wake whoever waits */
     irq_job *j = ctx;
-    if (caldera_virtio_ack_interrupt(&j->vb.dev) & 1) { ++j->irqs; caldera_task_wake(j); }
+    if (j->msi || (caldera_virtio_ack_interrupt(&j->vb.dev) & 1)) { ++j->irqs; caldera_task_wake(j); }       /* a message-signalled interrupt carries no ISR status: it is the interrupt */
 }
 
 static int blk_wait(void *ctx, UINT64 attempt) {       /* called with IRQs masked: sleep until the interrupt (or 300 ms) */
@@ -178,7 +180,8 @@ static void irq_task(void *unused) {
     caldera_pmm_free_range(job.pmm, (UINT64)(UINTN)buf, 40);
 }
 
-int caldera_virtio_irq_test(caldera_pmm *pmm, caldera_virtio_irq_report *report) {
+static UINT32 msi_spi;
+static int irq_test(caldera_pmm *pmm, caldera_virtio_irq_report *report, int want_pci) {
     UINT64 free0 = caldera_pmm_free_count(pmm);
     UINT8 *z = (UINT8 *)&job;
     for (UINT64 i = 0; i < sizeof job; ++i) z[i] = 0;
@@ -186,14 +189,21 @@ int caldera_virtio_irq_test(caldera_pmm *pmm, caldera_virtio_irq_report *report)
     int found = 0;
     caldera_vbus_dev bd2;
     for (unsigned nth = 0; !found && caldera_vbus_find(VIRTIO_ID_BLOCK, nth, &bd2); ++nth) {   /* the first read-write block device (the interrupt wiring below is the MMIO machine's: transport n is GIC interrupt 48 + n) */
-        if (bd2.pci) continue;
+        if (!!bd2.pci != want_pci) continue;
         job.mmio.base = (volatile UINT8 *)(UINTN)(VIRT_VIRTIO_BASE + bd2.slot * VIRT_VIRTIO_STRIDE); job.slot = bd2.slot;
-        if (caldera_vblk_init(&job.vb, &MMIO_OPS, &job.mmio, pmm) != VBLK_OK) continue;
+        if (want_pci) {                                                                              /* over PCI the interrupt is a message: MSI-X vector 0 writes this SPI's number to the GICv2m doorbell */
+            const caldera_plat_cfg *pc = caldera_plat(); if (!pc->msi_frame) return 0;
+            UINT32 typer = *(volatile UINT32 *)(UINTN)(pc->msi_frame + 0x008); UINT32 base = (typer >> 16) & 0x3FF, cnt = typer & 0x3FF; if (!cnt) return 0;
+            msi_spi = base; job.msi = 1;
+            if (!caldera_vpci_enable_msix((caldera_vpci *)bd2.ctx, pc->msi_frame + 0x40, base)) return 0;
+            free0 = caldera_pmm_free_count(pmm);                                                     /* mapping the MSI-X table's BAR grew the kernel's page tables: that is not a leak */
+            if (caldera_vblk_init(&job.vb, bd2.ops, bd2.ctx, pmm) != VBLK_OK) continue;
+        } else if (caldera_vblk_init(&job.vb, &MMIO_OPS, &job.mmio, pmm) != VBLK_OK) continue;
         if (job.vb.read_only || caldera_disk_is_gpt(&job.vb, (UINT8 *)(UINTN)job.vb.dma + 512) || !is_test_disk(&job.vb, (UINT8 *)(UINTN)job.vb.dma + 512)) { caldera_vblk_shutdown(&job.vb); continue; }
         found = 1;
     }
     if (!found) return 0;
-    UINT32 spi = VIRT_VIRTIO_SPI_BASE + job.slot;
+    UINT32 spi = want_pci ? msi_spi : VIRT_VIRTIO_SPI_BASE + job.slot;
     UINT64 unexpected0 = caldera_irq_unexpected();
     int ok = caldera_irq_register(spi, blk_irq, 0, &job) && caldera_irq_enable(spi, 1);
     UINT64 state = ok ? 32 : 0;
@@ -216,3 +226,6 @@ int caldera_virtio_irq_test(caldera_pmm *pmm, caldera_virtio_irq_report *report)
     caldera_tasks_init();
     return ok && caldera_pmm_free_count(pmm) == free0;
 }
+
+int caldera_virtio_irq_test(caldera_pmm *pmm, caldera_virtio_irq_report *report) { return irq_test(pmm, report, 0); }
+int caldera_virtio_msi_test(caldera_pmm *pmm, caldera_virtio_irq_report *report) { return irq_test(pmm, report, 1); }

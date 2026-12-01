@@ -36,6 +36,7 @@ static int map_platform(caldera_pt *pt, UINT64 dev) {                 /* interru
     if (!caldera_pt_map(pt, d, d, GIC_FRAME, dev)) return 0;
     if (c->gic_version == 3) { UINT64 r = c->gicr & ~(CALDERA_PT_PAGE - 1), n = c->gicr_size < GICR_MAP_MAX ? c->gicr_size : GICR_MAP_MAX; if (!n || !caldera_pt_map(pt, r, r, (n + CALDERA_PT_PAGE - 1) & ~(CALDERA_PT_PAGE - 1), dev)) return 0; }
     else { UINT64 g = c->gicc & ~(CALDERA_PT_PAGE - 1); if (!caldera_pt_map(pt, g, g, GIC_FRAME, dev)) return 0; }
+    if (c->msi_frame && !caldera_pt_map(pt, c->msi_frame & ~(CALDERA_PT_PAGE - 1), c->msi_frame & ~(CALDERA_PT_PAGE - 1), CALDERA_PT_PAGE, dev)) return 0;      /* the GICv2m doorbell (PCI MSI) */
     return caldera_pt_map(pt, u, u, UART_SIZE, dev);
 }
 static int is_ram_type(UINT32 type) { return type >= 1 && type <= 7; } /* loader, boot/runtime services, conventional */

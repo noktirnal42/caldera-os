@@ -19,6 +19,7 @@
 #include "task.h"
 #include "exception.h"
 #include "platform_kernel.h"
+#include "smp.h"
 
 /* QEMU virt PL011; a platform driver is needed for other machines. */
 static void serial(const char *s) {
@@ -37,6 +38,7 @@ void caldera_console_write(const char *text, UINT64 length) {
     }
 }
 
+static void smp_log(const char *l) { serial("CALDERA ARM64: "); serial(l); serial("\r\n"); }
 static void hex64(UINT64 n) {
     static const char digits[] = "0123456789ABCDEF";
     char out[19] = "0x0000000000000000";
@@ -281,6 +283,11 @@ void kernel_main(CALDERA_HANDOFF *handoff) {
 #ifdef CALDERA_BUILD_TAG
         serial("CALDERA ARM64: build " CALDERA_BUILD_TAG "\r\n");
 #endif
+        {   /* the other processors, when the firmware lists any and gives a way to start them: they come up and park (nothing is scheduled on them yet) */
+            unsigned listed = 0, online = caldera_smp_start(&listed, smp_log);
+            if (listed > 1) { serial("CALDERA ARM64: SMP: "); hex64(online); serial(" of "); hex64(listed); serial(" processors online; the scheduler still runs on the boot processor only\r\n"); }
+            else serial("CALDERA ARM64: SMP: one processor\r\n");
+        }
         caldera_boot_set_slot(handoff && handoff->BootSlot ? (char)handoff->BootSlot : 'A', handoff && handoff->BootTrial);
         serial("CALDERA ARM64: boot slot "); { char s[2] = { caldera_boot_slot(), 0 }; serial(s); } serial(caldera_boot_is_trial() ? " (TRIAL: not confirmed yet)\r\n" : " (active)\r\n");
         serial("CALDERA ARM64: PCI configuration window from the firmware's ACPI or device tree: "); if (handoff && handoff->EcamBase) { hex64(handoff->EcamBase); serial(" size "); hex64(handoff->EcamSize); serial("\r\n"); } else serial("none found (using QEMU virt's address)\r\n");
@@ -340,6 +347,14 @@ void kernel_main(CALDERA_HANDOFF *handoff) {
             serial("CALDERA ARM64: interrupt-driven block I/O test failed: state="); hex64(ir.state); serial(" irqs="); hex64(ir.irqs);
             serial(" sleeps="); hex64(ir.waits); serial(" requests="); hex64(ir.requests); serial(" unexpected="); hex64(caldera_irq_unexpected()); serial("\r\n");
         } else serial("CALDERA ARM64: interrupt-driven block I/O test skipped (no read-write virtio disk)\r\n");
+        {   /* the same over PCI with message-signalled interrupts (needs a virtio PCI test disk and a GICv2m frame: the PCI-only QEMU machine on a GICv2) */
+            caldera_virtio_irq_report mr = {0};
+            if (caldera_virtio_msi_test(&pmm, &mr)) {
+                serial("CALDERA ARM64: MSI: virtio PCI interrupts arrived as messages through the GICv2m frame: irqs="); hex64(mr.irqs); serial(" sleeps="); hex64(mr.waits); serial(" requests="); hex64(mr.requests); serial("\r\n");
+                serial("CALDERA ARM64: message-signalled interrupt check passed (PCI block I/O sleeps until its MSI-X interrupt)\r\n");
+            } else if (mr.requests || mr.irqs) { serial("CALDERA ARM64: message-signalled interrupt check FAILED: state="); hex64(mr.state); serial(" irqs="); hex64(mr.irqs); serial(" sleeps="); hex64(mr.waits); serial("\r\n"); }
+            else serial("CALDERA ARM64: message-signalled interrupt check skipped (no PCI test disk or no GICv2m frame)\r\n");
+        }
     }
     if (pmm.bitmap && caldera_mmu_kernel_pt()) {
         caldera_user_report ur;

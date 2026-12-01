@@ -18,8 +18,24 @@ int caldera_vpci_attach(const caldera_pci_dev *d, caldera_vpci *t) {
         else if (type == 4) t->device = bar_ptr(d, bar, offset);
     }
     if (!t->common || !t->notify || !t->isr) return 0;
+    t->pdev = *d;
     caldera_pci_enable(d);
     return 1;
+}
+
+int caldera_vpci_enable_msix(caldera_vpci *t, UINT64 doorbell, UINT32 data) {
+    const caldera_pci_dev *d = &t->pdev;
+    UINT32 cap = caldera_pci_cap_next(d, 0, 0x11); if (!cap) return 0;                                     /* MSI-X capability */
+    UINT32 ctl = caldera_pci_cfg_read(d, cap), tab = caldera_pci_cfg_read(d, cap + 4);
+    UINT32 bir = tab & 7, off = tab & ~7u; UINT64 size = 0, base = caldera_pci_bar(d, bir, &size);
+    if (!base || off + 16 > size) return 0;
+    volatile UINT32 *e = (volatile UINT32 *)(UINTN)(base + off);                                           /* table entry 0: address low/high, data, vector control */
+    e[3] = 1;                                                                                               /* masked while it is written */
+    e[0] = (UINT32)doorbell; e[1] = (UINT32)(doorbell >> 32); e[2] = data;
+    __asm__ volatile("dmb sy" ::: "memory");
+    e[3] = 0;                                                                                               /* unmasked */
+    caldera_pci_cfg_write(d, cap, (ctl & 0xFFFFu) | ((((ctl >> 16) | (1u << 15)) & ~(1u << 14)) << 16));    /* message control: MSI-X enable (bit 15) set, function mask (bit 14) clear */
+    t->msix_on = 1; return 1;
 }
 
 static volatile UINT32 *c32(const caldera_vpci *t, UINT32 o) { return (volatile UINT32 *)(t->common + o); }
@@ -51,7 +67,9 @@ static void vp_write(void *ctx, UINT32 off, UINT32 v) {
     case VIRTIO_REG_DRIVER_FEATURES_SEL: *c32(t, 0x08) = v; break;
     case VIRTIO_REG_QUEUE_SEL: *c16(t, 0x16) = (UINT16)v; t->qsel = (UINT16)v; break;
     case VIRTIO_REG_QUEUE_NUM: *c16(t, 0x18) = (UINT16)v; break;
-    case VIRTIO_REG_QUEUE_READY: *c16(t, 0x1C) = (UINT16)v; break;
+    case VIRTIO_REG_QUEUE_READY:
+        if (t->msix_on && v) { *c16(t, 0x10) = 0; *c16(t, 0x1A) = 0; }                                       /* the configuration and this queue use vector 0 (before the queue is enabled) */
+        *c16(t, 0x1C) = (UINT16)v; break;
     case VIRTIO_REG_QUEUE_NOTIFY: {                                                       /* the doorbell address depends on the queue's notify offset */
         UINT16 prev = t->qsel; *c16(t, 0x16) = (UINT16)v; UINT32 noff = *c16(t, 0x1E); *c16(t, 0x16) = prev;
         __asm__ volatile("dmb sy" ::: "memory");

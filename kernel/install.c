@@ -88,8 +88,10 @@ int caldera_install_system(const caldera_blockdev *target, const UINT8 disk_guid
     r->stage = 5;
     if (src_esp) { int c = caldera_install_copy_tree(src_esp, &w->dst[0], "/", w, 0, &r->files[0], &r->dirs[0], &r->bytes[0], r); if (c != INST_OK) { r->stage = 5; return c; } }
     else { caldera_fat_mkdir(&w->dst[0], "/EFI"); caldera_fat_mkdir(&w->dst[0], "/EFI/BOOT"); caldera_fat_mkdir(&w->dst[0], "/EFI/CALDERA"); }
+    if (w->finish_esp && w->finish_esp(&w->dst[0]) != 0) { scpy(r->failed, "/EFI/CALDERA/BOOT.CFG"); return INST_E_COPY; }
     r->stage = 6;
     { int c = caldera_install_copy_tree(src_sys, &w->dst[1], "/", w, 0, &r->files[1], &r->dirs[1], &r->bytes[1], r); if (c != INST_OK) { r->stage = 6; return c; } }
+    if (w->finish_sys && w->finish_sys(&w->dst[1]) != 0) { scpy(r->failed, "/ETC/SETUP.ON"); r->stage = 6; return INST_E_COPY; }
     r->stage = 7;
     for (int i = 0; i < 2; ++i) { caldera_fat_report fr; int c = caldera_fat_check(&w->dst[i], check, check_bytes, &fr); if (c != FAT_OK) return fail(r, 7, INST_E_CHECK, c); }
     return INST_OK;

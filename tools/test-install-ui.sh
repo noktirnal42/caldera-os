@@ -31,7 +31,7 @@ if python3 -I tools/verify_disk.py gpt "$TARGET" "2048:83967:C12A7328-F81F-11D2-
 python3 -I tools/verify_disk.py fat32 "$TARGET" $P1 $((81920 * 512)) "CALDERA ESP" > /dev/null 2>&1 && ok "EFI System Partition is valid FAT32" || bad "ESP FAT32 check failed"
 python3 -I tools/verify_disk.py fat32 "$TARGET" $P2 $(((260095 - 83968 + 1) * 512)) CALDERAFS > /dev/null 2>&1 && ok "system partition is valid FAT32" || bad "system FAT32 check failed"
 mkdir -p "$WORK/t/ss" "$WORK/t/ds"; mcopy -s -m -i "$WORK/sys.img@@$OFFSET" :: "$WORK/t/ss/" 2>/dev/null; mcopy -s -m -i "$TARGET@@$P2" :: "$WORK/t/ds/" 2>/dev/null
-if R="$(python3 -I tools/compare_trees.py "$WORK/t/ss" "$WORK/t/ds" --only-src big.bin --only-src ETC/INSTALL.ON --only-dst KERNEL.TXT --ignore-contents HELLO.TXT)"; then ok "system copy (without the /ETC/INSTALL.ON marker, deliberately): ${R#ok:   }"; else bad "system copy differs: $R"; fi
+if R="$(python3 -I tools/compare_trees.py "$WORK/t/ss" "$WORK/t/ds" --only-src big.bin --only-src ETC/INSTALL.ON --only-dst KERNEL.TXT --only-dst ETC/SETUP.ON --ignore-contents HELLO.TXT)"; then ok "system copy (without the /ETC/INSTALL.ON marker, deliberately): ${R#ok:   }"; else bad "system copy differs: $R"; fi
 cp "$TARGET" "$ROOT_DIR/build/install-disk-ui.img"
 print -- "-- 3. the installed disk boots on its own"
 zsh tools/test-install-boot.sh build/install-disk-ui.img 2>&1 | grep -a "ok:\|FAIL\|passed\|FAILED" | sed 's/^/      /'; [[ ${pipestatus[1]} == 0 ]] || rc=1

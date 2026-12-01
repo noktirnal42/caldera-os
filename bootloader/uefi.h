@@ -226,6 +226,9 @@ typedef struct {
     UINT64 GicdBase, GiccBase, GicrBase, GicrSize, UartBase;
     UINT32 ReserveMagic, ReservePad;   /* CALDERA_RESERVE_MAGIC when ReserveEnd is valid: kernel/arch/aarch64/entry.S refuses to run (and says so) on a loader that reserved less */
     UINT64 ReserveEnd;             /* the end of the memory the loader reserved for the kernel image, its bss and the boot stack, from 0x42000000 */
+    UINT64 MsiBase;                /* a GICv2m MSI frame the firmware describes (0 if none); valid with PlatMagic and PlatHave bit 3 */
+    UINT32 Psci, NCpu;             /* PlatHave bit 4: how to call PSCI (1 SMC, 2 HVC) and how many enabled processors the firmware lists */
+    UINT64 CpuMpidr[8];            /* their MPIDR affinity values, the boot processor included */
 } CALDERA_HANDOFF;
 #define CALDERA_RESERVE_MAGIC 0x32565352u    /* 'RSV2' */
 #define CALDERA_RESERVE_END 0x42240000ull    /* 2.25 MiB from 0x42000000: image + bss up to 0x42200000, then the 256 KiB boot stack */

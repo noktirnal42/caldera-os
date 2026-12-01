@@ -18,6 +18,7 @@ int caldera_esp_confirm(char running_slot);                   /* 1 if the config
 void caldera_esp_shutdown(void);
 struct caldera_fat; struct caldera_fat *caldera_esp_fs(void);
 #include "../../gpt.h"
+int caldera_esp_prepare_slots(struct caldera_fat *f);                      /* make a volume's ESP start in the A/B slot layout (the installer uses it on the new ESP) */
 const caldera_blockdev *caldera_esp_disk(const caldera_gpt **table);   /* the whole ESP disk and its partition table (shared, request-at-a-time safe), or 0 if the ESP is not on a GPT disk */          /* the mounted EFI System Partition (for the installer to copy from), or 0 */
 /* What the loader told us. */
 void caldera_boot_set_slot(char slot, int trial);

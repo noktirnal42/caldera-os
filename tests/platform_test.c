@@ -4,7 +4,7 @@
 #include <string.h>
 #include "../kernel/acpi.h"
 #include "../kernel/fdt.h"
-/* usage: platform_test [FILE.dtb GIC_VERSION GICD GICC_OR_GICR UART TIMER_INTID GICR_SIZE UART_INTID]... (the expected values come from dtc's rendering of the same file); with no arguments only the ACPI part runs */
+/* usage: platform_test [FILE.dtb GIC_VERSION GICD GICC_OR_GICR UART TIMER_INTID GICR_SIZE UART_INTID MSI_BASE PSCI NCPU]... (the expected values come from dtc's rendering of the same file); with no arguments only the ACPI part runs */
 static uint8_t mem[0x4000];
 static const uint8_t *rd(void *ctx, uint64_t p, uint64_t n) { (void)ctx; return p + n <= sizeof mem && p + n >= p ? mem + p : 0; }
 static void put32(uint8_t *p, uint32_t v) { for (int i = 0; i < 4; ++i) p[i] = (uint8_t)(v >> (8 * i)); }
@@ -13,16 +13,22 @@ static void fix(uint8_t *t, uint32_t len, uint32_t sumoff) { t[sumoff] = 0; uint
 /* tables at: RSDP 0x100, XSDT 0x200, MADT 0x400, SPCR 0x800, GTDT 0xA00 */
 static void header(uint8_t *t, const char *sig, uint32_t len) { memcpy(t, sig, 4); put32(t + 4, len); t[8] = 2; }
 typedef struct { int version_byte; int with_gicc, with_gicr, with_gicd; uint64_t gicd, gicc, gicr; uint32_t gicr_len; int uart_kind; uint64_t uart; int spcr, gtdt; uint32_t gsiv; } cfg;
+static uint64_t g_msi; static int g_msi_len = 24; static int g_ncpu = 0, g_fadt = 0, g_fadt_len = 276, g_short_gicc = 0; static uint8_t g_arm_boot = 0;
 static void build(const cfg *c) {
     memset(mem, 0, sizeof mem);
     memcpy(mem + 0x100, "RSD PTR ", 8); mem[0x100 + 15] = 2; put32(mem + 0x100 + 20, 36); put64(mem + 0x100 + 24, 0x200); fix(mem + 0x100, 20, 8); fix(mem + 0x100, 36, 32);
-    uint32_t nt = 1 + (c->spcr ? 1 : 0) + (c->gtdt ? 1 : 0); header(mem + 0x200, "XSDT", 36 + 8 * nt); uint32_t k = 0; put64(mem + 0x200 + 36 + 8 * k++, 0x400);
+    uint32_t nt = 1 + (c->spcr ? 1 : 0) + (c->gtdt ? 1 : 0) + (g_fadt ? 1 : 0); header(mem + 0x200, "XSDT", 36 + 8 * nt); uint32_t k = 0; put64(mem + 0x200 + 36 + 8 * k++, 0x400);
     if (c->spcr) put64(mem + 0x200 + 36 + 8 * k++, 0x800);
     if (c->gtdt) put64(mem + 0x200 + 36 + 8 * k++, 0xA00);
+    if (g_fadt) put64(mem + 0x200 + 36 + 8 * k++, 0xC00);
     fix(mem + 0x200, 36 + 8 * nt, 9);
+    if (g_fadt) { uint8_t *f = mem + 0xC00; header(f, "FACP", (uint32_t)g_fadt_len); f[129] = g_arm_boot; fix(f, (uint32_t)g_fadt_len, 9); }
     uint32_t e = 44; uint8_t *m = mem + 0x400; header(m, "APIC", 0);
+    if (g_short_gicc) { m[e] = 0xB; m[e + 1] = 60; put32(m + e + 12, 1); e += 60; }                        /* a GICC entry too short to hold an MPIDR */
+    for (int i = 0; i < g_ncpu; ++i) { m[e] = 0xB; m[e + 1] = 80; put32(m + e + 12, i == 3 ? 0 : 1); put64(m + e + 68, i == 1 ? 0x0000000100ull | 0x5500000000000000ull : (uint64_t)i); e += 80; }       /* the 4th is disabled; the 2nd has bits outside the affinity fields */
     if (c->with_gicc) { m[e] = 0xB; m[e + 1] = 80; put64(m + e + 32, c->gicc); put64(m + e + 60, c->gicr); e += 80; }
     if (c->with_gicd) { m[e] = 0xC; m[e + 1] = 24; put64(m + e + 8, c->gicd); m[e + 20] = (uint8_t)c->version_byte; e += 24; }
+    if (g_msi) { m[e] = 0xD; m[e + 1] = (uint8_t)g_msi_len; put64(m + e + 8, g_msi); e += (uint32_t)g_msi_len; }
     if (c->with_gicr) { m[e] = 0xE; m[e + 1] = 16; put64(m + e + 4, c->gicr); put32(m + e + 12, c->gicr_len); e += 16; }
     put32(m + 4, e); fix(m, e, 9);
     if (c->spcr) { uint8_t *t = mem + 0x800; header(t, "SPCR", 80); t[36] = (uint8_t)c->uart_kind; t[40] = 0; t[41] = 32; put64(t + 44, c->uart); t[52] = 8; put32(t + 54, 33); fix(t, 80, 9); }
@@ -65,6 +71,11 @@ static void fdt_cases(void) {
     /* GICv3: distributor, then the redistributor range with its own size (a third entry, the ITS-style frame, is ignored) */
     r8[0] = 0x8000; r8[1] = 0x10000; r8[2] = 0x80A0; r8[3] = 0xF60000; r8[4] = 0x9999; r8[5] = 0x9999; memset(&b, 0, sizeof b); fbegin(&b, ""); fcell1(&b, "#address-cells", 1); fcell1(&b, "#size-cells", 1); fbegin(&b, "gic"); fcompat(&b, "arm,gic-v3", 0); fcells(&b, "reg", r8, 6); fend(&b); fend(&b); n = fblob(&b, blob2);
     assert(caldera_fdt_platform(blob2, n, &p) == PLAT_GIC && p.gic_version == 3 && p.gicd_base == 0x8000 && p.gicr_base == 0x80A0 && p.gicr_size == 0xF60000 && p.gicc_base == 0);
+    { uint32_t r2[2] = { 0x2000, 0x1000 }; static const char *const names[] = { "arm,gic-v2m-frame" };
+      memset(&b, 0, sizeof b); fbegin(&b, ""); fcell1(&b, "#address-cells", 1); fcell1(&b, "#size-cells", 1); fbegin(&b, "v2m"); fcompat(&b, names[0], 0); fcells(&b, "reg", r2, 2); fend(&b); fend(&b); n = fblob(&b, blob2);
+      assert(caldera_fdt_platform(blob2, n, &p) == PLAT_MSI && p.msi_base == 0x2000);
+      memset(&b, 0, sizeof b); fbegin(&b, ""); fbegin(&b, "v2m"); fcompat(&b, names[0], 0); fend(&b); fend(&b); n = fblob(&b, blob2); assert(caldera_fdt_platform(blob2, n, &p) == 0);     /* a frame without an address */
+      memset(&b, 0, sizeof b); fbegin(&b, ""); fcell1(&b, "#address-cells", 1); fcell1(&b, "#size-cells", 1); fbegin(&b, "v2m"); fcompat(&b, "arm,gic-v2m-framex", 0); fcells(&b, "reg", r2, 2); fend(&b); fend(&b); n = fblob(&b, blob2); assert(caldera_fdt_platform(blob2, n, &p) == 0); }
     /* a PL011 needs a reg; other UARTs are not recognised; the first PL011 wins */
     memset(&b, 0, sizeof b); fbegin(&b, ""); fcell1(&b, "#address-cells", 1); fcell1(&b, "#size-cells", 1); fbegin(&b, "uart@1"); fcompat(&b, "arm,pl011", "arm,primecell"); fend(&b); fend(&b); n = fblob(&b, blob2); assert(caldera_fdt_platform(blob2, n, &p) == 0);
     r4[0] = 0x9000; r4[1] = 0x1000; r4[2] = 0xA000; r4[3] = 0x1000;
@@ -92,9 +103,50 @@ static void fdt_cases(void) {
     /* a node whose properties are cut off by the end of the structure block is ignored, not read */
     memset(&b, 0, sizeof b); fbegin(&b, ""); fbegin(&b, "gic"); fcompat(&b, "arm,gic-400", 0); fcells(&b, "reg", r4, 4); n = fblob(&b, blob2); assert(caldera_fdt_platform(blob2, n, &p) == 0);               /* no closing tokens */
 }
+
+static void smp_cases(void) {
+    caldera_platform p; cfg v2 = { 2, 1, 0, 1, 0x08000000, 0x08010000, 0, 0, 3, 0x09000000, 1, 1, 30 };
+    g_ncpu = 4; g_fadt = 1; g_arm_boot = 3; build(&v2);
+    int r = caldera_acpi_platform(0x100, rd, 0, &p); assert((r & PLAT_SMP) && p.psci == PLAT_PSCI_HVC && p.ncpu == 3 && p.cpu_mpidr[0] == 0 && p.cpu_mpidr[1] == 0x100 && p.cpu_mpidr[2] == 2);   /* the disabled one is not listed; unrelated bits are masked */
+    g_arm_boot = 1; build(&v2); r = caldera_acpi_platform(0x100, rd, 0, &p); assert((r & PLAT_SMP) && p.psci == PLAT_PSCI_SMC);                                                           /* PSCI over SMC */
+    g_arm_boot = 2; build(&v2); r = caldera_acpi_platform(0x100, rd, 0, &p); assert(!(r & PLAT_SMP) && p.psci == PLAT_PSCI_NONE && p.ncpu == 0);                                           /* not PSCI compliant: no way to start processors */
+    g_arm_boot = 3; g_ncpu = 0; build(&v2); r = caldera_acpi_platform(0x100, rd, 0, &p); assert(!(r & PLAT_SMP) && p.ncpu == 0);                                                         /* PSCI but no processor list */
+    g_ncpu = 10; build(&v2); r = caldera_acpi_platform(0x100, rd, 0, &p); assert((r & PLAT_SMP) && p.ncpu == 8);                                                                          /* at most eight are kept */
+    g_ncpu = 4; g_fadt = 1; build(&v2); mem[0xC00 + 9] ^= 1; r = caldera_acpi_platform(0x100, rd, 0, &p); assert(!(r & PLAT_SMP) && !p.psci);                                            /* a bad FADT checksum */
+    g_ncpu = 2; g_short_gicc = 1; build(&v2); r = caldera_acpi_platform(0x100, rd, 0, &p); assert((r & PLAT_SMP) && p.ncpu == 2); g_short_gicc = 0;                                                  /* the short entry adds no processor */
+    g_fadt_len = 120; mem[0xC00 + 129] = 3; build(&v2); mem[0xC00 + 129] = 3; r = caldera_acpi_platform(0x100, rd, 0, &p); assert(!(r & PLAT_SMP) && !p.psci); g_fadt_len = 276;   /* an FADT too short to hold the boot flags */
+    g_ncpu = 0; g_fadt = 0; g_arm_boot = 0;
+    /* device tree: psci node (hvc or smc), cpu nodes with a one-cell address and no size */
+    fb b; static uint8_t bl[4096]; uint32_t one = 1, zero = 0, c1 = 1, c3 = 3; size_t n;
+    #define CPUNODE(mp) do { fbegin(&b, "cpu"); fprop(&b, "device_type", "cpu", 4); fcells(&b, "reg", &(uint32_t){ mp }, 1); fend(&b); } while (0)
+    memset(&b, 0, sizeof b); fbegin(&b, ""); fbegin(&b, "psci"); fcompat(&b, "arm,psci-1.0", "arm,psci"); fprop(&b, "method", "hvc", 4); fend(&b);
+    fbegin(&b, "cpus"); fcells(&b, "#address-cells", &c1, 1); fcells(&b, "#size-cells", &zero, 1); CPUNODE(0); CPUNODE(1); CPUNODE(0x100); fend(&b); fend(&b); n = fblob(&b, bl);
+    r = caldera_fdt_platform(bl, n, &p); assert(r == PLAT_SMP && p.psci == PLAT_PSCI_HVC && p.ncpu == 3 && p.cpu_mpidr[0] == 0 && p.cpu_mpidr[1] == 1 && p.cpu_mpidr[2] == 0x100);
+    memset(&b, 0, sizeof b); fbegin(&b, ""); fbegin(&b, "psci"); fcompat(&b, "arm,psci", 0); fprop(&b, "method", "smc", 4); fend(&b);
+    fbegin(&b, "cpus"); fcells(&b, "#address-cells", &c1, 1); fcells(&b, "#size-cells", &zero, 1); CPUNODE(0); fend(&b); fend(&b); n = fblob(&b, bl); r = caldera_fdt_platform(bl, n, &p); assert(r == PLAT_SMP && p.psci == PLAT_PSCI_SMC && p.ncpu == 1);
+    memset(&b, 0, sizeof b); fbegin(&b, ""); fbegin(&b, "psci"); fcompat(&b, "arm,psci", 0); fprop(&b, "method", "hvc", 4); fend(&b); fbegin(&b, "psci2"); fcompat(&b, "arm,psci", 0); fprop(&b, "method", "smc", 4); fend(&b);
+    fbegin(&b, "cpus"); fcells(&b, "#address-cells", &c1, 1); fcells(&b, "#size-cells", &zero, 1); CPUNODE(0); fend(&b); fend(&b); n = fblob(&b, bl); r = caldera_fdt_platform(bl, n, &p); assert(r == PLAT_SMP && p.psci == PLAT_PSCI_HVC);   /* the first PSCI node wins */
+    memset(&b, 0, sizeof b); fbegin(&b, ""); fbegin(&b, "psci"); fcompat(&b, "arm,psci-0.2", 0); fprop(&b, "method", "hvc", 4); fend(&b);
+    fbegin(&b, "cpus"); fcells(&b, "#address-cells", &c1, 1); fcells(&b, "#size-cells", &zero, 1); CPUNODE(0); fend(&b); fend(&b); n = fblob(&b, bl); r = caldera_fdt_platform(bl, n, &p); assert(r == PLAT_SMP);                    /* the 0.2 compatible alone */
+    memset(&b, 0, sizeof b); fbegin(&b, ""); fbegin(&b, "psci"); fcompat(&b, "arm,psci", 0); fprop(&b, "method", "hvc", 4); fend(&b);
+    fbegin(&b, "cpus"); fcells(&b, "#address-cells", &c1, 1); fcells(&b, "#size-cells", &zero, 1); fbegin(&b, "cpu"); fprop(&b, "device_type", "cpu", 4); fend(&b); fend(&b); fend(&b); n = fblob(&b, bl); r = caldera_fdt_platform(bl, n, &p); assert(r == 0 && p.ncpu == 0);   /* a cpu node with no reg */
+    memset(&b, 0, sizeof b); fbegin(&b, ""); fbegin(&b, "psci"); fcompat(&b, "arm,psci", 0); fprop(&b, "method", "foo", 4); fend(&b);
+    fbegin(&b, "cpus"); fcells(&b, "#address-cells", &c1, 1); fcells(&b, "#size-cells", &zero, 1); CPUNODE(0); fend(&b); fend(&b); n = fblob(&b, bl); r = caldera_fdt_platform(bl, n, &p); assert(r == 0 && p.psci == 0 && p.ncpu == 0);        /* an unknown method */
+    memset(&b, 0, sizeof b); fbegin(&b, ""); fbegin(&b, "psci"); fcompat(&b, "arm,psci", 0); fprop(&b, "method", "hvc", 4); fend(&b); n = fblob(&b, bl); r = caldera_fdt_platform(bl, n, &p); assert(r == 0 && p.psci == PLAT_PSCI_HVC && p.ncpu == 0);   /* PSCI without processors */
+    memset(&b, 0, sizeof b); fbegin(&b, ""); fbegin(&b, "cpus"); fcells(&b, "#address-cells", &c1, 1); fcells(&b, "#size-cells", &zero, 1); CPUNODE(0); fend(&b); fend(&b); n = fblob(&b, bl); r = caldera_fdt_platform(bl, n, &p); assert(r == 0 && p.ncpu == 0);   /* processors without PSCI */
+    memset(&b, 0, sizeof b); fbegin(&b, ""); fbegin(&b, "psci"); fcompat(&b, "arm,psci", 0); fprop(&b, "method", "hvc", 4); fend(&b); fbegin(&b, "cpus"); fcells(&b, "#address-cells", &c1, 1); fcells(&b, "#size-cells", &zero, 1);
+    for (int i = 0; i < 10; ++i) CPUNODE((uint32_t)i); fend(&b); fend(&b); n = fblob(&b, bl); r = caldera_fdt_platform(bl, n, &p); assert((r & PLAT_SMP) && p.ncpu == PLAT_MAX_CPUS);          /* at most eight */
+    memset(&b, 0, sizeof b); fbegin(&b, ""); fbegin(&b, "mem"); fprop(&b, "device_type", "memory", 7); fcells(&b, "reg", &(uint32_t){ 5 }, 1); fend(&b); fend(&b); n = fblob(&b, bl); r = caldera_fdt_platform(bl, n, &p); assert(r == 0 && p.ncpu == 0);
+    (void)one; (void)c3;
+}
 /* ---- ACPI edge cases ---- */
 static void acpi_cases(void) {
     caldera_platform p;
+    { cfg c2 = { 2, 1, 0, 1, 0x08000000, 0x08010000, 0, 0, 3, 0x09000000, 1, 1, 30 }, c3 = { 3, 0, 1, 1, 0x08000000, 0, 0x080A0000, 0xF60000, 3, 0x09000000, 1, 1, 30 };   /* a GICv2m frame is the MSI doorbell of a GICv2; a GICv3 has none to offer */
+      g_msi = 0x08020000; build(&c2); assert((caldera_acpi_platform(0x100, rd, 0, &p) & PLAT_MSI) && p.msi_base == 0x08020000 && (p.have & PLAT_GIC));
+      build(&c3); assert(!(caldera_acpi_platform(0x100, rd, 0, &p) & PLAT_MSI) && p.msi_base == 0 && (p.have & PLAT_GIC));
+      g_msi_len = 16; build(&c2); assert(!(caldera_acpi_platform(0x100, rd, 0, &p) & PLAT_MSI)); g_msi_len = 24;                                           /* too short to be an MSI frame entry */
+      g_msi = 0; build(&c2); assert(!(caldera_acpi_platform(0x100, rd, 0, &p) & PLAT_MSI)); }
     { cfg c = { 2, 0, 0, 0, 0, 0, 0, 0, 3, 0x09000000, 1, 1, 30 }; build(&c); uint8_t *m = mem + 0x400; uint32_t e = 44;               /* a GICD entry, then a GICC entry too short to hold its base (20 bytes), whose neighbours look like a base address */
       m[e] = 0xC; m[e + 1] = 24; put64(m + e + 8, 0x08000000); m[e + 20] = 2; e += 24; m[e] = 0xB; m[e + 1] = 20; memset(m + e + 20, 0x11, 60); put32(m + 4, e + 80); fix(m, e + 80, 9);
       assert(!(caldera_acpi_platform(0x100, rd, 0, &p) & PLAT_GIC));
@@ -140,7 +192,7 @@ int main(int argc, char **argv) {
     u = v2; u.gsiv = 3; build(&u); assert(!(caldera_acpi_platform(0x100, rd, 0, &p) & PLAT_TIMER));                                                        /* an SGI number is not a timer interrupt */
     u.gsiv = 1020; build(&u); assert(!(caldera_acpi_platform(0x100, rd, 0, &p) & PLAT_TIMER));
     build(&v2); assert(!caldera_acpi_platform(0x9000, rd, 0, &p) && p.have == 0);
-    acpi_cases(); fdt_cases();
+    acpi_cases(); fdt_cases(); smp_cases();
     /* damage anything: never a read outside the buffer (ASan), and a result is only ever one the structures support */
     srand(7); long refused = 0, accepted = 0;
     for (int i = 0; i < 200000; ++i) {
@@ -152,11 +204,12 @@ int main(int argc, char **argv) {
     }
     assert(refused > 1000 && accepted > 1000);
     printf("acpi platform: GICv2/GICv3, SPCR and GTDT parsed; 200000 damaged table sets handled (%ld refused, %ld still valid)\n", refused, accepted);
-    for (int g = 1; g + 7 < argc + 0 && (argc - 1) % 8 == 0; g += 8) {
+    for (int g = 1; g + 10 < argc + 0 && (argc - 1) % 11 == 0; g += 11) {
         FILE *f = fopen(argv[g], "rb"); assert(f); static uint8_t blob[1 << 21]; size_t n = fread(blob, 1, sizeof blob, f); fclose(f);
-        unsigned long ver = strtoul(argv[g + 1], 0, 0), timer = strtoul(argv[g + 5], 0, 0); uint64_t gsize = strtoull(argv[g + 6], 0, 0); unsigned long uirq = strtoul(argv[g + 7], 0, 0); uint64_t gicd = strtoull(argv[g + 2], 0, 0), second = strtoull(argv[g + 3], 0, 0), uart = strtoull(argv[g + 4], 0, 0);
+        unsigned long ver = strtoul(argv[g + 1], 0, 0), timer = strtoul(argv[g + 5], 0, 0); uint64_t gsize = strtoull(argv[g + 6], 0, 0); unsigned long uirq = strtoul(argv[g + 7], 0, 0); uint64_t msib = strtoull(argv[g + 8], 0, 0); unsigned psci = (unsigned)strtoul(argv[g + 9], 0, 0), ncpu = (unsigned)strtoul(argv[g + 10], 0, 0); uint64_t gicd = strtoull(argv[g + 2], 0, 0), second = strtoull(argv[g + 3], 0, 0), uart = strtoull(argv[g + 4], 0, 0);
         int r = caldera_fdt_platform(blob, n, &p);
-        assert(r == 7 && p.gic_version == ver && p.gicd_base == gicd && p.uart_kind == PLAT_UART_PL011 && p.uart_base == uart && p.timer_intid == timer && p.uart_intid == uirq);
+        assert((r & 7) == 7 && p.gic_version == ver && p.gicd_base == gicd && p.uart_kind == PLAT_UART_PL011 && p.uart_base == uart && p.timer_intid == timer && p.uart_intid == uirq && p.msi_base == msib && ((r & PLAT_MSI) != 0) == (msib != 0) && p.psci == psci && p.ncpu == ncpu && ((r & PLAT_SMP) != 0) == (psci && ncpu));
+        for (unsigned i = 0; i < ncpu; ++i) assert(p.cpu_mpidr[i] == i);
         assert(ver == 2 ? p.gicc_base == second && p.gicr_size == 0 : (p.gicr_base == second && p.gicr_size == gsize));
         uint32_t total = (uint32_t)blob[4] << 24 | blob[5] << 16 | blob[6] << 8 | blob[7];
         assert(!caldera_fdt_platform(blob, total - 1, &p) && p.have == 0);

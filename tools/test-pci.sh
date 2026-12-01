@@ -26,6 +26,7 @@ chk "ipv6 slaac=0x0000000000000001" "IPv6 autoconfiguration works over it"
 chk "random source ready: virtio-rng hardware seed" "the kernel's random source is seeded from the PCI device"
 chk "init: random ok (hardware-seeded)" "getrandom works"
 chk "compositor: running at 800x600, input devices: 2" "the desktop starts with its keyboard and tablet found over PCI"
+chk "message-signalled interrupt check passed" "PCI block I/O completes through MSI-X interrupts delivered by the GICv2m frame (the legacy line is not used)"
 nochk "FAILED" "no failure lines in the log"
 [[ $rc == 0 ]] && print -- "virtio-over-PCI machine test passed" || print -- "virtio-over-PCI machine test FAILED"
 exit $rc

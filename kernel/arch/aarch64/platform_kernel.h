@@ -9,6 +9,8 @@ typedef struct {
     UINT64 gicd, gicc, gicr, gicr_size;    /* distributor; CPU interface (v2); redistributor range (v3) */
     UINT64 uart; UINT32 uart_intid;
     UINT32 timer_intid;
+    UINT32 psci, ncpu; UINT64 cpu_mpidr[8];   /* PSCI conduit (1 SMC, 2 HVC; 0 none) and the processors the firmware lists */
+    UINT64 msi_frame;                      /* a GICv2m frame (0: none): PCI devices can raise interrupts by writing to it */
     UINT32 from_firmware;                  /* bit 0 interrupt controller, bit 1 serial port, bit 2 timer: that part came from the firmware, not from the QEMU defaults */
     UINT32 source;                         /* 1 ACPI, 2 device tree, 3 both (as reported by the loader) */
 } caldera_plat_cfg;

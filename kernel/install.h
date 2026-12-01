@@ -19,6 +19,8 @@ typedef struct {
     UINT8 gpt[CALDERA_GPTW_SCRATCH]; UINT8 fmt[CALDERA_FATFMT_SCRATCH]; UINT8 copy[32768];
     caldera_install_level lv[CALDERA_INSTALL_DEPTH];
     caldera_fat dst[2]; caldera_blockdev part[2]; caldera_blockview view[2];
+    int (*finish_esp)(caldera_fat *esp);                              /* optional: called on the new ESP after it was copied (0 = fine); the kernel starts it in the A/B slot layout here */
+    int (*finish_sys)(caldera_fat *sys);                              /* optional: called on the new system volume after it was copied (0 = fine) */
     int (*skip)(const char *path);                                     /* optional: return 1 to leave a path (a file or a whole folder) out of the copy */
     void (*enter)(void *); void (*leave)(void *); void *hook_ctx;     /* optional: called around every read of a SOURCE volume, which other users of the volume may be using (the kernel masks interrupts) */
 } caldera_install_work;                                           /* the caller provides this much memory (about 90 KB) */

@@ -58,20 +58,28 @@ int caldera_acpi_platform(uint64_t rsdp, caldera_acpi_read rd, void *ctx, calder
     uint32_t xlen, tlen; const uint8_t *x = load_xsdt(rsdp, rd, ctx, &xlen); if (!x) return 0;
     const uint8_t *t = find_table(x, xlen, rd, ctx, "APIC", 44, &tlen);                                  /* the MADT: its interrupt controller structures follow the 44-byte header */
     if (t) {
-        uint64_t gicc = 0, gicd = 0, gicr = 0, gicr_len = 0; uint32_t ver = 0; int have_d = 0;
+        uint64_t gicc = 0, gicd = 0, gicr = 0, gicr_len = 0, msi = 0; uint32_t ver = 0; int have_d = 0;
+        uint64_t cpus[PLAT_MAX_CPUS]; uint32_t ncpu = 0;
         for (uint32_t e = 44; e + 2 <= tlen; ) {
             uint8_t type = t[e], len = t[e + 1];
             if (len < 2 || e + len > tlen) break;                                                       /* a malformed entry ends the walk: what was read so far still stands */
+            if (type == 0xB && len >= 80 && (le32(t + e + 12) & 1) && ncpu < PLAT_MAX_CPUS) { uint64_t m = le64(t + e + 68); cpus[ncpu++] = m & 0xFF00FFFFFFull; }       /* an enabled processor: its MPIDR affinity */
             if (type == 0xB && len >= 40 && !gicc) gicc = le64(t + e + 32);                             /* GICC: the CPU interface's physical base (the first processor's) */
             else if (type == 0xC && len >= 21 && !have_d) { gicd = le64(t + e + 8); ver = t[e + 20]; have_d = 1; }   /* GICD: distributor base and the GIC version */
+            else if (type == 0xD && len >= 24 && !msi) msi = le64(t + e + 8);                                     /* GIC MSI frame: its physical base (the SPI range is read from the frame) */
             else if (type == 0xE && len >= 16 && !gicr) { gicr = le64(t + e + 4); gicr_len = le32(t + e + 12); }     /* GICR: the redistributor discovery range */
             e += len;
         }
+        p->ncpu = ncpu; for (uint32_t i = 0; i < ncpu; ++i) p->cpu_mpidr[i] = cpus[i];
         uint32_t v = ver == 2 || ver == 3 ? ver : ver == 0 ? (gicr ? 3 : gicc ? 2 : 0) : 0;            /* 0 = unspecified: the structures present decide; 1 and 4 are not supported */
         if (have_d && gicd && ((v == 2 && gicc) || (v == 3 && gicr))) {                                  /* a usable pair: v2 needs the CPU interface, v3 the redistributors */
+            if (msi && v == 2) { p->have |= PLAT_MSI; p->msi_base = msi; }                                  /* GICv2m only: a GICv3 takes MSIs through an ITS, which is not supported */
             p->have |= PLAT_GIC; p->gic_version = v; p->gicd_base = gicd; p->gicc_base = v == 2 ? gicc : 0; p->gicr_base = v == 3 ? gicr : 0; p->gicr_size = v == 3 ? gicr_len : 0;
         }
     }
+    t = find_table(x, xlen, rd, ctx, "FACP", 132, &tlen);                                                /* the FADT: ARM boot architecture flags at 129 (bit 0: PSCI compliant, bit 1: PSCI is called with HVC, else SMC) */
+    if (t && (t[129] & 1)) p->psci = (t[129] & 2) ? PLAT_PSCI_HVC : PLAT_PSCI_SMC;
+    if (p->psci && p->ncpu) p->have |= PLAT_SMP; else { p->ncpu = 0; }
     t = find_table(x, xlen, rd, ctx, "SPCR", 52, &tlen);                                                /* the serial console: interface type at 36, a generic address structure at 40 */
     if (t && t[40] == 0 && le64(t + 44) != 0) {                                                         /* address space 0 = system memory */
         uint8_t kind = t[36];

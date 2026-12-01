@@ -248,6 +248,14 @@ int caldera_compositor_run(caldera_pmm *pmm, const CALDERA_HANDOFF *h, void (*lo
             INT64 gp = caldera_exec("/BIN/MON.ELF", 0, CALDERA_CAP_GUI | CALDERA_CAP_DEBUG);
             log_line(gp > 0 ? "started /BIN/MON.ELF" : "could not start /BIN/MON.ELF", "");
         }
+        if (caldera_fat_stat(&sess_fs, "/ETC/LAUNCH.ON", &gi) == FAT_OK) {                             /* the package launcher */
+            INT64 gp = caldera_exec("/BIN/LAUNCH.ELF", 0, CALDERA_CAP_GUI | CALDERA_CAP_SPAWN | CALDERA_CAP_NET | CALDERA_CAP_SCREEN | CALDERA_CAP_TIME | CALDERA_CAP_DEBUG);
+            log_line(gp > 0 ? "started /BIN/LAUNCH.ELF" : "could not start /BIN/LAUNCH.ELF", "");
+        }
+        if (caldera_fat_stat(&sess_fs, "/ETC/SETUP.ON", &gi) == FAT_OK) {                              /* first run of an installed system: the setup assistant, which removes this marker when it is done */
+            INT64 gp = caldera_exec("/BIN/SETUP.ELF", 0, CALDERA_CAP_GUI | CALDERA_CAP_SPAWN | CALDERA_CAP_TIME | CALDERA_CAP_DEBUG);
+            log_line(gp > 0 ? "started /BIN/SETUP.ELF" : "could not start /BIN/SETUP.ELF", "");
+        }
         if (caldera_fat_stat(&sess_fs, "/ETC/INSTALL.ON", &gi) == FAT_OK) {
             INT64 gp = caldera_exec("/BIN/INSTALL.ELF", 0, CALDERA_CAP_GUI | CALDERA_CAP_DEBUG | CALDERA_CAP_INSTALL);
             log_line(gp > 0 ? "started /BIN/INSTALL.ELF" : "could not start /BIN/INSTALL.ELF", "");

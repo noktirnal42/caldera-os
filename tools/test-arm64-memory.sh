@@ -46,6 +46,8 @@ clang -std=c11 -Wall -Wextra -Werror -Wno-parentheses -fsanitize=address,undefin
 build/tests/pkg_test build/pkg_vectors.txt
 zsh tools/test-install-host.sh
 clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g -O1 -I kernel -I user tests/imodel_test.c user/imodel.c -o build/tests/imodel_test
+clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g -O1 tests/sumodel_test.c user/sumodel.c -o build/tests/sumodel_test
+build/tests/sumodel_test
 build/tests/imodel_test
 mkdir -p build/pngc && python3 -I tools/gen_png_corpus.py build/pngc 3 > /dev/null
 clang -std=c11 -Wall -Wextra -Werror -Wno-unused-variable -fsanitize=address,undefined -fno-sanitize-recover=all -g -O1 tests/pngr_test.c user/pngr.c user/inflate.c -o build/tests/pngr_test
@@ -227,15 +229,16 @@ fi
 clang -std=c11 -Wall -Wextra -Werror $SAN tests/platform_test.c kernel/acpi.c kernel/fdt.c -o build/tests/platform_test
 if command -v dtc >/dev/null && command -v qemu-system-aarch64 >/dev/null; then
 ARGS=()
-for gv in 2 3; do
-  qemu-system-aarch64 -machine virt,gic-version=$gv,dumpdtb=build/tests/dtb/gic$gv.dtb -cpu cortex-a72 -m 512M -display none 2>/dev/null
-  PLAT=$(dtc -I dtb -O dts build/tests/dtb/gic$gv.dtb 2>/dev/null | python3 -I -c "
+for gv in 2 3; do for smp in 1 4; do
+  qemu-system-aarch64 -machine virt,gic-version=$gv,dumpdtb=build/tests/dtb/gic$gv-$smp.dtb -smp $smp -cpu cortex-a72 -m 512M -display none 2>/dev/null
+  PLAT=$(dtc -I dtb -O dts build/tests/dtb/gic$gv-$smp.dtb 2>/dev/null | python3 -I -c "
 import re,sys
 t=sys.stdin.read(); g=re.search(r'intc@[0-9a-f]+ \\{.*?reg = <([^>]*)>', t, re.S); v=[int(x,16) for x in g.group(1).split()]
 u=re.search(r'pl011@[0-9a-f]+ \\{.*?reg = <(\\S+) (\\S+) ', t, re.S); tm=re.search(r'timer \\{\\s*interrupts = <([^>]*)>', t); it=[int(x,16) for x in tm.group(1).split()]
-print($gv, hex(v[0]<<32|v[1]), hex(v[4]<<32|v[5]), hex(int(u.group(1),16)<<32|int(u.group(2),16)), 16+it[4], hex(v[7]) if $gv == 3 else 0, 32+int(re.search(r'pl011@[0-9a-f]+ \\{.*?interrupts = <\\S+ (\\S+) ', t, re.S).group(1),16))")
-  ARGS+=(build/tests/dtb/gic$gv.dtb ${=PLAT})
-done
+m2=re.search(r'v2m@[0-9a-f]+ \\{.*?reg = <(\\S+) (\\S+) ', t, re.S); me=re.search(r'psci \\{.*?method = \"(\\w+)\"', t, re.S)
+print($gv, hex(v[0]<<32|v[1]), hex(v[4]<<32|v[5]), hex(int(u.group(1),16)<<32|int(u.group(2),16)), 16+it[4], hex(v[7]) if $gv == 3 else 0, 32+int(re.search(r'pl011@[0-9a-f]+ \\{.*?interrupts = <\\S+ (\\S+) ', t, re.S).group(1),16), hex(int(m2.group(1),16)<<32|int(m2.group(2),16)) if m2 else 0, {'hvc':2,'smc':1}.get(me.group(1),0) if me else 0, t.count('device_type = \"cpu\"'))")
+  ARGS+=(build/tests/dtb/gic$gv-$smp.dtb ${=PLAT})
+done; done
 build/tests/platform_test $ARGS
 else build/tests/platform_test; fi
 clang -std=c11 -Wall -Wextra -Werror tests/gfx_test.c kernel/gfx/gfx.c kernel/gfx/desktop.c kernel/gfx/wallpaper.c kernel/gfx/wm.c -o build/tests/gfx_test

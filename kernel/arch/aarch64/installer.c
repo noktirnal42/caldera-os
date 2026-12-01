@@ -46,8 +46,11 @@ static caldera_vblk *open_candidate(unsigned nth, int marker, caldera_vbus_dev *
 static void close_candidate(caldera_vblk *vp, UINT64 vpages) { caldera_vblk_shutdown(vp); caldera_pmm_free_range(g_pmm, (UINT64)(UINTN)vp, vpages); }
 
 /* Source reads happen with interrupts masked: the running system's volumes are used by programs' system calls, which the FAT driver cannot serve at the same time. */
-/* The installed system must not start the installer every time it boots: the marker that starts it here is not copied. */
-static int skip_marker(const char *p) { static const char M[] = "/ETC/INSTALL.ON"; UINT32 i = 0; for (; M[i]; ++i) { char c = p[i]; if (c >= 'a' && c <= 'z') c = (char)(c - 32); if (c != M[i]) return 0; } return p[i] == 0; }
+/* The installed system must not start the installer every time it boots, and must not inherit the running system's identity: the markers and settings of this system are not copied (/ETC/INSTALL.ON, /ETC/SETUP.DONE,
+ * /ETC/HOSTNAME), and the new system is marked for the first-run setup assistant (/ETC/SETUP.ON). */
+static int same_path(const char *p, const char *m) { UINT32 i = 0; for (; m[i]; ++i) { char c = p[i]; if (c >= 'a' && c <= 'z') c = (char)(c - 32); if (c != m[i]) return 0; } return p[i] == 0; }
+static int skip_marker(const char *p) { return same_path(p, "/ETC/INSTALL.ON") || same_path(p, "/ETC/SETUP.DONE") || same_path(p, "/ETC/HOSTNAME") || same_path(p, "/ETC/SETUP.ON"); }
+static int mark_first_run(caldera_fat *sys) { caldera_fat_mkdir(sys, "/ETC"); return caldera_fat_write_file(sys, "/ETC/SETUP.ON", "x", 1) == FAT_OK ? 0 : -1; }
 static caldera_irq_flags saved_flags;
 static void src_enter(void *c) { (void)c; saved_flags = caldera_irq_save(); }
 static void src_leave(void *c) { (void)c; caldera_irq_restore(saved_flags); }
@@ -64,7 +67,7 @@ static int do_install(caldera_vblk *vp, int hooks, caldera_install_report *rep) 
         if (caldera_rng_kernel_read(ids, sizeof ids, 0) != 0) serial_line("the random source is not ready; refusing to make GUIDs from nothing", (UINT64)-1, "");
         else {
             for (UINT32 i = 0; i < sizeof *w; ++i) ((UINT8 *)w)[i] = 0;
-            w->skip = skip_marker;
+            w->skip = skip_marker; w->finish_esp = caldera_esp_prepare_slots; w->finish_sys = mark_first_run;
             if (hooks) { w->enter = src_enter; w->leave = src_leave; }
             UINT32 vid1 = ids[48] | ids[49] << 8 | ids[50] << 16 | (UINT32)ids[51] << 24, vid2 = ids[52] | ids[53] << 8 | ids[54] << 16 | (UINT32)ids[55] << 24;
             caldera_blockdev target = { vp, vrd, vwr, vp->capacity };

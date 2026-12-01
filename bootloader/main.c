@@ -250,9 +250,12 @@ EFI_STATUS efi_main(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *system_table) {
         if (!(m.have & PLAT_GIC) && (plat_d.have & PLAT_GIC)) { m.have |= PLAT_GIC; m.gic_version = plat_d.gic_version; m.gicd_base = plat_d.gicd_base; m.gicc_base = plat_d.gicc_base; m.gicr_base = plat_d.gicr_base; m.gicr_size = plat_d.gicr_size; src |= 2u; }
         if (!(m.have & PLAT_UART) && (plat_d.have & PLAT_UART)) { m.have |= PLAT_UART; m.uart_kind = plat_d.uart_kind; m.uart_base = plat_d.uart_base; m.uart_intid = plat_d.uart_intid; src |= 2u; }
         else if ((m.have & PLAT_UART) && !m.uart_intid && (plat_d.have & PLAT_UART) && plat_d.uart_base == m.uart_base) { m.uart_intid = plat_d.uart_intid; src |= 2u; }
+        if (!(m.have & PLAT_MSI) && (plat_d.have & PLAT_MSI) && (m.have & PLAT_GIC) && m.gic_version == 2) { m.have |= PLAT_MSI; m.msi_base = plat_d.msi_base; src |= 2u; }
+        if (!(m.have & PLAT_SMP) && (plat_d.have & PLAT_SMP)) { m.have |= PLAT_SMP; m.psci = plat_d.psci; m.ncpu = plat_d.ncpu; for (int c = 0; c < PLAT_MAX_CPUS; ++c) m.cpu_mpidr[c] = plat_d.cpu_mpidr[c]; src |= 2u; }
         if (!(m.have & PLAT_TIMER) && (plat_d.have & PLAT_TIMER)) { m.have |= PLAT_TIMER; m.timer_intid = plat_d.timer_intid; src |= 2u; }
         handoff.PlatMagic = CALDERA_PLAT_MAGIC; handoff.PlatHave = m.have; handoff.GicVersion = m.gic_version; handoff.UartKind = m.uart_kind; handoff.TimerIntid = m.timer_intid; handoff.UartIntid = m.uart_intid;
-        handoff.PlatSource = src; handoff.GicdBase = m.gicd_base; handoff.GiccBase = m.gicc_base; handoff.GicrBase = m.gicr_base; handoff.GicrSize = m.gicr_size; handoff.UartBase = m.uart_base;
+        handoff.PlatSource = src; handoff.GicdBase = m.gicd_base; handoff.GiccBase = m.gicc_base; handoff.GicrBase = m.gicr_base; handoff.GicrSize = m.gicr_size; handoff.UartBase = m.uart_base; handoff.MsiBase = (m.have & PLAT_MSI) ? m.msi_base : 0;
+        if (m.have & PLAT_SMP) { handoff.Psci = m.psci; handoff.NCpu = m.ncpu; for (int c = 0; c < PLAT_MAX_CPUS; ++c) handoff.CpuMpidr[c] = m.cpu_mpidr[c]; }
     }
     if (!failed(graphics_status) && graphics && graphics->Mode && graphics->Mode->Info) {
         handoff.FrameBufferBase = graphics->Mode->FrameBufferBase;
