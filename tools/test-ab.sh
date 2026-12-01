@@ -8,7 +8,7 @@ cd "$ROOT_DIR"
 OUT="$ROOT_DIR/build/arm64"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/caldera-ab.XXXXXX")"
 IMG="$WORK/esp.img"
-trap 'pkill -f qemu-system-aarch64 2>/dev/null || true; mkdir -p build/ab-logs; cp "$WORK"/*.log build/ab-logs/ 2>/dev/null; rm -rf "$WORK"' EXIT
+trap 'pkill -f qemu-system-aarch64 2>/dev/null || true; mkdir -p build/ab-logs; cp "$WORK"/*.log build/ab-logs/ 2>/dev/null; cp "$WORK/timing.txt" "build/ab-timing-${AB_RUN:-0}.txt" 2>/dev/null; rm -rf "$WORK"' EXIT
 rc=0
 pull() { rm -rf "$WORK/dir"; mkdir -p "$WORK/dir/EFI/CALDERA"; for n in KERNEL.BIN KERNELA.BIN KERNELB.BIN BOOT.CFG; do mcopy -i "$IMG" "::/EFI/CALDERA/$n" "$WORK/dir/EFI/CALDERA/$n" 2>/dev/null || true; done; }
 push() { for f in "$WORK"/dir/EFI/CALDERA/*; do mcopy -o -i "$IMG" "$f" "::/EFI/CALDERA/${f:t}"; done; }       # directory -> image
@@ -18,6 +18,11 @@ cfg() { mtype -i "$IMG" ::/EFI/CALDERA/BOOT.CFG | tr -d '\r' ; }
 boot() { # seconds label : boot the image once and quit QEMU cleanly
   local sock="$WORK/mon.$2"
   ( CALDERA_MONITOR="$sock" CALDERA_ESP_IMAGE="$IMG" zsh tools/run-qemu-arm64.sh > "$WORK/$2.log" 2>&1 & )
+  # Root cause of the rare failures seen before: the old code waited a fixed $1 seconds counted from QEMU's start, but the EDK2 firmware needs ~6 s to reach the loader when the host is idle and more
+  # than twice that when it is busy; a boot that is only slow looked like a boot that never happened (empty log, the try was never spent, the next step then saw different counts). So: first wait
+  # (up to 120 s) for the loader to start at all, then give the boot its $1 seconds from that moment.
+  local t0=$SECONDS; for i in $(seq 1 240); do grep -aq "Caldera loader: starting" "$WORK/$2.log" && break; sleep 0.5; done; print -- "      (boot $2: the loader started $((SECONDS - t0)) s after the wait began)" >> "$WORK/timing.txt"
+  if ! grep -aq "Caldera loader: starting" "$WORK/$2.log"; then print -- "FAIL: boot $2: the loader never started within 120 s (QEMU log $(wc -c < "$WORK/$2.log") bytes, qemu running: $(pgrep -fc qemu-system-aarch64)); head: $(tr -d '\r\033' < "$WORK/$2.log" | head -c 300 | tr '\n' '|')"; rc=1; fi
   for i in $(seq 1 $1); do grep -aq "kernel entered after ExitBootServices" "$WORK/$2.log" && break; sleep 1; done
   sleep 3; python3 -I "$ROOT_DIR/tools/qemu_quit.py" "$sock"; sleep 1; pkill -f qemu-system-aarch64 2>/dev/null || true
   for w in $(seq 1 20); do pgrep -f qemu-system-aarch64 > /dev/null || break; sleep 0.5; done      # the next boot must not start while this QEMU still holds the disk image (a rare 4-failure flake came from that)

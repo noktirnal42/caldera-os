@@ -34,6 +34,11 @@ python3 -I tools/check-docs.py
 clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g -O1 tests/termgrid_test.c user/termgrid.c -o build/tests/termgrid_test
 clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g -O1 tests/fmodel_test.c user/fmodel.c -o build/tests/fmodel_test
 clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g -O1 tests/smodel_test.c user/smodel.c -o build/tests/smodel_test
+python3 -I tools/gen_calc_vectors.py build/calc_vectors.txt 6000 5
+clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g -O1 tests/cmodel_test.c user/cmodel.c -o build/tests/cmodel_test
+build/tests/cmodel_test build/calc_vectors.txt
+clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g -O1 tests/mmodel_test.c user/mmodel.c -o build/tests/mmodel_test
+build/tests/mmodel_test
 build/tests/smodel_test
 python3 -I tools/gen_edit_vectors.py build/edit_vectors.txt 600 3
 clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g -O1 tests/emodel_test.c user/emodel.c -o build/tests/emodel_test

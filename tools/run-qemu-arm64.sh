@@ -47,8 +47,28 @@ MONITOR_ARGS=(-monitor none)
 # CALDERA_ESP_IMAGE=/path/to/raw-fat.img boots a real writable disk image instead of the emulated directory (used by tools/test-ab.sh: the loader writes BOOT.CFG)
 ESP_DRIVE=(format=raw,file=fat:rw:"$ESP_DIR",if=none,id=esp)
 [[ -n "${CALDERA_ESP_IMAGE:-}" ]] && ESP_DRIVE=(format=raw,file="$CALDERA_ESP_IMAGE",if=none,id=esp)
-exec qemu-system-aarch64 "${VIRTIO_ARGS[@]}" "${NET_ARGS[@]}" -machine virt,gic-version=2${CALDERA_NO_HIGHMEM:+,highmem=off} -cpu cortex-a72 -m 512M \
-  -drive if=pflash,format=raw,readonly=on,file="$FIRMWARE/edk2-aarch64-code.fd" \
-  -drive "${ESP_DRIVE[@]}" \
-  -device virtio-blk-pci,drive=esp,disable-legacy=on -device ramfb \
-  -serial stdio "${MONITOR_ARGS[@]}" "${QMP_ARGS[@]}" -display "${CALDERA_DISPLAY:-none}"
+# Watchdog for a QEMU/EDK2 wedge (found while root-causing rare test failures): once in a few hundred boots the firmware sits in a busy loop polling the guest timer during device connection and never
+# reaches the loader (the guest CPU spins at 100% in cntvct_el0 reads for as long as you let it; QEMU's own main loop stays responsive; 6 s is the normal time to the loader). If the loader has not
+# started after CALDERA_FW_WATCHDOG seconds (default 45; 0 turns this off), kill that QEMU and start it again, at most three times, saying so on the console.
+QEMU_CMD=(qemu-system-aarch64 "${VIRTIO_ARGS[@]}" "${NET_ARGS[@]}" -machine virt,gic-version=2${CALDERA_NO_HIGHMEM:+,highmem=off} -cpu cortex-a72 -m 512M
+  -drive if=pflash,format=raw,readonly=on,file="$FIRMWARE/edk2-aarch64-code.fd"
+  -drive "${ESP_DRIVE[@]}"
+  -device virtio-blk-pci,drive=esp,disable-legacy=on -device ramfb
+  -serial stdio "${MONITOR_ARGS[@]}" "${QMP_ARGS[@]}" -display "${CALDERA_DISPLAY:-none}")
+WATCHDOG="${CALDERA_FW_WATCHDOG:-45}"
+if [[ "$WATCHDOG" == 0 ]]; then exec "${QEMU_CMD[@]}"; fi
+for attempt in 1 2 3; do
+  WD_LOG="$(mktemp "${TMPDIR:-/tmp}/caldera-wd.XXXXXX")"
+  "${QEMU_CMD[@]}" > >(tee "$WD_LOG") &
+  QP=$!
+  started=0
+  for i in $(seq 1 $((WATCHDOG * 2))); do
+    if grep -aq "Caldera loader: starting" "$WD_LOG" 2>/dev/null; then started=1; break; fi
+    kill -0 $QP 2>/dev/null || { started=1; break; }                  # QEMU ended by itself: nothing to watch
+    sleep 0.5
+  done
+  if (( started )); then rm -f "$WD_LOG"; rc=0; wait $QP || rc=$?; exit $rc; fi
+  print "run-qemu: firmware stalled (no loader after ${WATCHDOG} s, attempt $attempt of 3): restarting QEMU"
+  kill -9 $QP 2>/dev/null || true; wait $QP 2>/dev/null || true; rm -f "$WD_LOG"; sleep 1
+done
+print "run-qemu: the firmware stalled three times in a row"; exit 1

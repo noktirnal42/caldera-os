@@ -79,7 +79,9 @@ Everything below runs only on QEMU's ARM64 `virt` machine today. Nothing has run
 | Mail, calendar, contacts, messaging | Not started |
 | Settings | Partial (QEMU) | `user/settings.c`: time zone (applied through `tz`, remembered in `/ETC/TZ`), About, a Network page that cannot show addresses yet because the desktop session does not run the network service; nothing else is configurable because nothing else exists to configure (`tools/test-settings.sh`) |
 | Terminal | Partial (QEMU) | `user/term.c`: 80x24 text grid on a pty running `sh`, scrollback, Ctrl-C; no arrow keys, colours, resize or copy/paste (`tools/test-term.sh`) |
-| System monitor, calculator, screenshot, backup | Not started | `procinfo`/`sysinfo` syscalls exist for the monitor |
+| Calculator | Partial (QEMU) | `user/calc.c`: exact fixed-point decimal arithmetic checked against an independent Python reference; no scientific functions (no floating point at EL0) (`tools/test-calc.sh`) |
+| System monitor | Partial (QEMU) | `user/mon.c`: processes, memory, uptime, sorting; no kill, no CPU accounting (`tools/test-mon.sh`) |
+| Screenshot, backup | Not started | |
 | Developer tools: compiler/toolchain, debugger, package build system | Not started (the planned Codex, Claude and OpenCode desktop apps are Electron/native apps and need a browser-class runtime) |
 
 ## 7. Why this is a long road, honestly
