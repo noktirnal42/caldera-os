@@ -32,6 +32,8 @@ build/tests/gpt_test
 zsh tools/test-fat.sh
 python3 -I tools/check-docs.py
 clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g -O1 tests/termgrid_test.c user/termgrid.c -o build/tests/termgrid_test
+clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g -O1 tests/fmodel_test.c user/fmodel.c -o build/tests/fmodel_test
+build/tests/fmodel_test
 build/tests/termgrid_test
 clang -std=c11 -Wall -Wextra -Werror -Wno-unused-function tests/net_test.c kernel/net.c kernel/net6.c -o build/tests/net_test
 build/tests/net_test
