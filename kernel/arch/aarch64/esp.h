@@ -5,7 +5,7 @@
 /* The EFI System Partition as seen from the running kernel: a virtio-blk disk reached over PCI (kernel/arch/aarch64/virtio_pci.c), its FAT file
  * system, and the A/B boot slot configuration (kernel/bootcfg.h). This is what lets the system stage a new kernel into the inactive slot and confirm a
  * trial boot from inside, with no host tool. QEMU virt only (fixed ECAM address). */
-int caldera_esp_init(caldera_pmm *pmm);                       /* find the disk, mount the FAT; 1 if the ESP is usable (and writable) */
+int caldera_esp_init(caldera_pmm *pmm, UINT64 ecam_base, UINT64 ecam_size);   /* the window the loader found in the device tree; 0 falls back to QEMU virt's address */                       /* find the disk, mount the FAT; 1 if the ESP is usable (and writable) */
 int caldera_esp_available(void);
 int caldera_esp_stage_reached(void);                          /* how far init got: 1 PCI map, 2 enumerated, 3 found, 4 attached, 5 block device up, 6 mounted */
 unsigned caldera_esp_pci_devices(void);

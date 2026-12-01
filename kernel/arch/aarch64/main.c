@@ -273,7 +273,8 @@ void kernel_main(CALDERA_HANDOFF *handoff) {
 #endif
         caldera_boot_set_slot(handoff && handoff->BootSlot ? (char)handoff->BootSlot : 'A', handoff && handoff->BootTrial);
         serial("CALDERA ARM64: boot slot "); { char s[2] = { caldera_boot_slot(), 0 }; serial(s); } serial(caldera_boot_is_trial() ? " (TRIAL: not confirmed yet)\r\n" : " (active)\r\n");
-        serial(caldera_esp_init(&pmm) ? (caldera_esp_available() ? "CALDERA ARM64: EFI System Partition mounted over PCI (writable): kernel staging is possible\r\n" : "CALDERA ARM64: EFI System Partition mounted read-only: no kernel staging\r\n")
+        serial("CALDERA ARM64: PCI configuration window from the firmware's ACPI or device tree: "); if (handoff && handoff->EcamBase) { hex64(handoff->EcamBase); serial(" size "); hex64(handoff->EcamSize); serial("\r\n"); } else serial("none found (using QEMU virt's address)\r\n");
+        serial(caldera_esp_init(&pmm, handoff ? handoff->EcamBase : 0, handoff ? handoff->EcamSize : 0) ? (caldera_esp_available() ? "CALDERA ARM64: EFI System Partition mounted over PCI (writable): kernel staging is possible\r\n" : "CALDERA ARM64: EFI System Partition mounted read-only: no kernel staging\r\n")
                                                                             : "CALDERA ARM64: no EFI System Partition reachable over PCI: no kernel staging\r\n");
         { char d[4] = { (char)('0' + caldera_esp_stage_reached()), ' ', (char)('0' + caldera_esp_pci_devices() % 10), 0 }; serial("CALDERA ARM64: esp init stage/devices "); serial(d); serial("\r\n"); }
     }

@@ -1,5 +1,8 @@
 #include "uefi.h"
 #include "../kernel/bootcfg.h"
+#include "../kernel/fdt.h"
+#include "../kernel/acpi.h"
+static const UINT8 *phys_read(void *ctx, UINT64 phys, UINT64 len) { (void)ctx; (void)len; return (const UINT8 *)(UINTN)phys; }
 #include "../kernel/crypto/sha256.h"
 
 static EFI_SYSTEM_TABLE *g_system_table;
@@ -228,6 +231,16 @@ EFI_STATUS efi_main(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *system_table) {
       if (trial) { static CHAR16 t[] = L"Caldera loader: booting slot X (TRIAL, N tries left after this)\r\n"; t[29] = (CHAR16)slot; t[39] = (CHAR16)('0' + cfg.tries); output(t); } else output(msg); }
 
     CALDERA_HANDOFF handoff = {0};
+    if (g_system_table->ConfigurationTable) {                          /* the device tree the firmware passes: where is the PCI configuration window? */
+        EFI_CONFIGURATION_TABLE *ct = (EFI_CONFIGURATION_TABLE *)g_system_table->ConfigurationTable;
+        for (UINTN i = 0; i < g_system_table->NumberOfTableEntries; ++i) {
+            const EFI_GUID *g = &ct[i].VendorGuid; const EFI_GUID *w = &EFI_DTB_TABLE_GUID; int same = g->Data1 == w->Data1 && g->Data2 == w->Data2 && g->Data3 == w->Data3;
+            for (int k = 0; k < 8; ++k) same = same && g->Data4[k] == w->Data4[k];
+            const EFI_GUID *a = &EFI_ACPI_20_TABLE_GUID; int acpi = g->Data1 == a->Data1 && g->Data2 == a->Data2 && g->Data3 == a->Data3; for (int k = 0; k < 8; ++k) acpi = acpi && g->Data4[k] == a->Data4[k];
+            if (acpi && ct[i].VendorTable && !handoff.EcamBase) { UINT64 b = 0, s = 0; if (caldera_acpi_find_ecam((UINT64)(UINTN)ct[i].VendorTable, phys_read, 0, &b, &s)) { handoff.EcamBase = b; handoff.EcamSize = s; } }
+            if (same && ct[i].VendorTable) { UINT64 b = 0, s = 0; if (caldera_fdt_find_ecam((const UINT8 *)ct[i].VendorTable, 0x1000000, &b, &s)) { handoff.EcamBase = b; handoff.EcamSize = s; } }
+        }
+    }
     if (!failed(graphics_status) && graphics && graphics->Mode && graphics->Mode->Info) {
         handoff.FrameBufferBase = graphics->Mode->FrameBufferBase;
         handoff.FrameBufferSize = graphics->Mode->FrameBufferSize;

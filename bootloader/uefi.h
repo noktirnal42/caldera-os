@@ -126,6 +126,9 @@ typedef struct EFI_SYSTEM_TABLE {
     UINTN NumberOfTableEntries;
     void *ConfigurationTable;
 } EFI_SYSTEM_TABLE;
+typedef struct { EFI_GUID VendorGuid; void *VendorTable; } EFI_CONFIGURATION_TABLE;
+static const EFI_GUID EFI_ACPI_20_TABLE_GUID = { 0x8868e871, 0xe4f1, 0x11d3, { 0xbc, 0x22, 0x00, 0x80, 0xc7, 0x3c, 0x88, 0x81 } };
+static const EFI_GUID EFI_DTB_TABLE_GUID = { 0xb1b621d5, 0xf19c, 0x41a5, { 0x83, 0x0b, 0xd9, 0x15, 0x2c, 0x69, 0xaa, 0xe0 } };
 
 typedef struct EFI_GRAPHICS_OUTPUT_MODE_INFORMATION {
     UINT32 Version;
@@ -214,6 +217,7 @@ typedef struct {
     UINT64 MemoryDescriptorSize;
     UINT32 BootSlot;               /* A/B slot the loader chose: 'A' or 'B' (0 from an old loader) */
     UINT32 BootTrial;              /* 1 if it is a trial boot (the new kernel has not been confirmed yet) */
+    UINT64 EcamBase, EcamSize;     /* the PCI Express configuration window the firmware's device tree describes (0 if none was found) */
 } CALDERA_HANDOFF;
 
 static const EFI_GUID EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID = {

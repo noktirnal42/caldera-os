@@ -40,7 +40,7 @@ MONITOR_ARGS=(-monitor none)
 # CALDERA_ESP_IMAGE=/path/to/raw-fat.img boots a real writable disk image instead of the emulated directory (used by tools/test-ab.sh: the loader writes BOOT.CFG)
 ESP_DRIVE=(format=raw,file=fat:rw:"$ESP_DIR",if=none,id=esp)
 [[ -n "${CALDERA_ESP_IMAGE:-}" ]] && ESP_DRIVE=(format=raw,file="$CALDERA_ESP_IMAGE",if=none,id=esp)
-exec qemu-system-aarch64 "${VIRTIO_ARGS[@]}" "${NET_ARGS[@]}" -machine virt,gic-version=2 -cpu cortex-a72 -m 512M \
+exec qemu-system-aarch64 "${VIRTIO_ARGS[@]}" "${NET_ARGS[@]}" -machine virt,gic-version=2${CALDERA_NO_HIGHMEM:+,highmem=off} -cpu cortex-a72 -m 512M \
   -drive if=pflash,format=raw,readonly=on,file="$FIRMWARE/edk2-aarch64-code.fd" \
   -drive "${ESP_DRIVE[@]}" \
   -device virtio-blk-pci,drive=esp,disable-legacy=on -device ramfb \

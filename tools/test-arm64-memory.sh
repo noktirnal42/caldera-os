@@ -170,6 +170,20 @@ build/tests/tz_test build/tests/zoneinfo
 python3 -I tools/gen_ntpauth_vectors.py build/tests/ntpauth-vectors.txt
 clang -std=c11 -Wall -Wextra -Werror $SAN -I kernel tests/ntpauth_test.c kernel/ntp_auth.c kernel/sntp.c kernel/crypto/sha256.c kernel/crypto/sha512.c -o build/tests/ntpauth_test
 build/tests/ntpauth_test build/tests/ntpauth-vectors.txt
+clang -std=c11 -Wall -Wextra -Werror $SAN tests/acpi_test.c kernel/acpi.c -o build/tests/acpi_test
+build/tests/acpi_test
+if command -v dtc >/dev/null && command -v qemu-system-aarch64 >/dev/null; then
+clang -std=c11 -Wall -Wextra -Werror $SAN tests/fdt_test.c kernel/fdt.c -o build/tests/fdt_test
+mkdir -p build/tests/dtb
+for hm in on off; do
+  qemu-system-aarch64 -machine virt,gic-version=2,highmem=$hm,dumpdtb=build/tests/dtb/virt-$hm.dtb -cpu cortex-a72 -m 512M -display none 2>/dev/null
+  REG=$(dtc -I dtb -O dts build/tests/dtb/virt-$hm.dtb 2>/dev/null | python3 -I -c "
+import re,sys
+t=sys.stdin.read(); m=re.search(r'pcie@[0-9a-f]+ \{.*?reg = <(\S+) (\S+) (\S+) (\S+)>', t, re.S); v=[int(x,16) for x in m.groups()]
+print(hex(v[0]<<32|v[1]), hex(v[2]<<32|v[3]))")
+  build/tests/fdt_test build/tests/dtb/virt-$hm.dtb ${=REG}
+done
+fi
 clang -std=c11 -Wall -Wextra -Werror tests/gfx_test.c kernel/gfx/gfx.c kernel/gfx/desktop.c kernel/gfx/wallpaper.c kernel/gfx/wm.c -o build/tests/gfx_test
 build/tests/gfx_test
 clang -std=c11 -Wall -Wextra -Werror tests/hkdf_test.c kernel/crypto/hkdf.c kernel/crypto/sha256.c -o build/tests/hkdf_test

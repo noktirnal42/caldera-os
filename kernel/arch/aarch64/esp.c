@@ -20,10 +20,11 @@ char caldera_boot_slot(void) { return running; }
 int caldera_boot_is_trial(void) { return running_trial; }
 int caldera_esp_available(void) { return ready && writable; }
 
-int caldera_esp_init(caldera_pmm *pmm) {
+int caldera_esp_init(caldera_pmm *pmm, UINT64 ecam_base, UINT64 ecam_size) {
     ready = 0;
     last_stage = 1;
-    if (!caldera_pci_init(CALDERA_PCI_ECAM_HIGH, CALDERA_PCI_ECAM_HIGH_SIZE)) return 0;
+    if (!ecam_base || !ecam_size) { ecam_base = CALDERA_PCI_ECAM_HIGH; ecam_size = CALDERA_PCI_ECAM_HIGH_SIZE; }
+    if (!caldera_pci_init(ecam_base, ecam_size)) return 0;
     seen_devices = caldera_pci_count(); last_stage = 2;
     caldera_pci_dev d;
     if (!caldera_pci_find(0x1af4, 0x1042, 0, &d)) return 0;                                 /* virtio-blk, modern */
