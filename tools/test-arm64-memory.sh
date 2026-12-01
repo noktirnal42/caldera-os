@@ -31,6 +31,8 @@ clang -std=c11 -Wall -Wextra -Werror tests/gpt_test.c kernel/gpt.c kernel/blockd
 build/tests/gpt_test
 zsh tools/test-fat.sh
 python3 -I tools/check-docs.py
+clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g -O1 tests/termgrid_test.c user/termgrid.c -o build/tests/termgrid_test
+build/tests/termgrid_test
 clang -std=c11 -Wall -Wextra -Werror -Wno-unused-function tests/net_test.c kernel/net.c kernel/net6.c -o build/tests/net_test
 build/tests/net_test
 clang -std=c11 -Wall -Wextra -Werror tests/virtio_net_test.c kernel/arch/aarch64/virtio_net.c kernel/arch/aarch64/virtio.c kernel/arch/aarch64/pmm.c kernel/lock.c -o build/tests/virtio_net_test

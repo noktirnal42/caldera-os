@@ -52,6 +52,8 @@ class Qemu:
         self.move(x0, y0, w, h); time.sleep(pause); self.button(True); time.sleep(pause)
         for i in range(1, steps + 1): self.move(x0 + (x1 - x0) * i // steps, y0 + (y1 - y0) * i // steps, w, h); time.sleep(pause)
         self.button(False)
+    def wheel(self, up=True, n=1):                          # the scroll wheel: QEMU models it as a pair of button events
+        for _ in range(n): self.button(True, "wheel-up" if up else "wheel-down"); self.button(False, "wheel-up" if up else "wheel-down"); time.sleep(0.05)
     def screendump(self, path): self.cmd("screendump", filename=path)
 
 if __name__ == "__main__":

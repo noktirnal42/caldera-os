@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-01 (P2a: desktop terminal)
+
+- **Terminal (`/BIN/TERM.ELF`, started when `/ETC/TERM.ON` exists).** First stock app of roadmap phase P2: a window with an 80 x 24 character grid wired to a pty whose far end is `sh -i`. `user/termgrid.c` is the pure text model (printable ASCII, CR, LF, backspace, tab, cursor movement and positioning, erase in display/line, colour and mode sequences swallowed, OSC skipped, 200 lines of scrollback, wrap-at-next-character like real terminals); `user/term.c` is the thin shell around it (keys to the pty master, Ctrl-letter control characters, wheel scrollback with a SCROLLBACK marker, close request kills the shell). Not yet: arrow keys and other cursor keys, colours, window resizing, selection and copy.
+- **Verification.** Host: `tests/termgrid_test.c` (hand-derived screens for each behaviour plus 2 million random bytes with invariants, ASan/UBSan; there is no independent terminal-emulator oracle in the tree: the vectors were derived by hand from the xterm behaviour the shell relies on), 17 mutants in `tools/mutations/tg.json` all caught. QEMU: `tools/test-term.sh` types into the window through injected key events, reads the screen back from the program's grid log and from screendump pixels, checks echo, a pipeline, 40 lines of scrolling, wheel scrollback and return to live, Ctrl-C interrupting `sleep 30`, and the close box. Screenshots were inspected by hand (`build/term/*.png`, not committed).
+
 ## 2026-12-01 (P1b: limits, window roles, new window events)
 
 Second slice of roadmap phase P1.

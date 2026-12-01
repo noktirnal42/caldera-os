@@ -200,6 +200,10 @@ int caldera_compositor_run(caldera_pmm *pmm, const CALDERA_HANDOFF *h, void (*lo
             INT64 gp = caldera_exec("/BIN/GDEMO.ELF", 0, CALDERA_CAP_GUI | CALDERA_CAP_DEBUG);
             log_line(gp > 0 ? "started /BIN/GDEMO.ELF" : "could not start /BIN/GDEMO.ELF", "");
         }
+        if (caldera_fat_stat(&sess_fs, "/ETC/TERM.ON", &gi) == FAT_OK) {
+            INT64 gp = caldera_exec("/BIN/TERM.ELF", 0, CALDERA_CAP_GUI | CALDERA_CAP_SPAWN | CALDERA_CAP_NET | CALDERA_CAP_DEBUG);
+            log_line(gp > 0 ? "started /BIN/TERM.ELF" : "could not start /BIN/TERM.ELF", "");
+        }
         if (caldera_fat_stat(&sess_fs, "/ETC/SHELL.ON", &gi) == FAT_OK) {                        /* a program that is the desktop's top bar (the window role BAR) */
             INT64 gp = caldera_exec("/BIN/GBAR.ELF", 0, CALDERA_CAP_GUI | CALDERA_CAP_SHELL | CALDERA_CAP_DEBUG);
             log_line(gp > 0 ? "started /BIN/GBAR.ELF" : "could not start /BIN/GBAR.ELF", "");
