@@ -797,7 +797,12 @@ static int ns_settimeout(int id, UINT32 ms) { (void)id; ns_timeout_set = (int)ms
 static int ns_listen_port, ns_accept_calls;
 static int ns_listen(int id, UINT16 port) { (void)id; ns_listen_port = port; return 0; }
 static int ns_accept(int id, int *nid, const void **key) { (void)id; ++ns_accept_calls; if (!ns_ready) { *key = &ns_key; return CALDERA_E_AGAIN; } *nid = ns_open++; return 0; }
-static const caldera_net_ops NS = { ns_socket, ns_bind, ns_connect, ns_sendto, ns_recvfrom, ns_settimeout, ns_listen, ns_accept };
+static UINT8 ns6_last[16]; static UINT16 ns6_port; static int ns6_ping_calls;
+static int ns_sendto6(int id, const void *d, UINT32 n, const UINT8 ip[16], UINT16 port) { (void)id; (void)d; memcpy(ns6_last, ip, 16); ns6_port = port; return (int)n; }
+static int ns_recvfrom6(int id, void *buf, UINT32 cap, UINT8 ip[16], UINT16 *port, const void **key) { (void)id; if (!ns_ready) { *key = &ns_key; return CALDERA_E_AGAIN; } if (cap < 5) return CALDERA_E_INVAL; memcpy(buf, "hello", 5); for (int i = 0; i < 16; ++i) ip[i] = (UINT8)(0xA0 + i); *port = 5300; return 5; }
+static int ns_ping6(const UINT8 dst[16], UINT32 timeout, const void **key) { ++ns6_ping_calls; memcpy(ns6_last, dst, 16); ns6_port = (UINT16)timeout; if (!ns_ready) { *key = &ns_key; return CALDERA_E_AGAIN; } return 3; }
+static void ns_info6(caldera_net6_info *i) { memset(i, 0x11, sizeof *i); i->have_global = 1; i->have_router = 0; }
+static const caldera_net_ops NS = { ns_socket, ns_bind, ns_connect, ns_sendto, ns_recvfrom, ns_settimeout, ns_listen, ns_accept, ns_sendto6, ns_recvfrom6, ns_ping6, ns_info6 };
 static caldera_process *ns_proc;
 static int ns_block(const void *key) { assert(key == &ns_key); assert(ns_proc->in_syscall == 1 && ns_proc->safe_wait == 1); ns_ready = 1; return 1; }       /* asleep inside a call, at a point where killing is safe */
 static int nv_read(void *c, int id, void *b, UINT32 n) { (void)c; (void)id; (void)b; (void)n; return ns_ready ? 3 : CALDERA_E_AGAIN; }
@@ -843,6 +848,20 @@ static void test_sockets(void) {
     assert(caldera_process_copy_in(&p, got, ubuf + 8, 5) && !strcmp(got, "hello") && caldera_process_copy_in(&p, &sa, from, sizeof sa) && sa.ip == 0x01020304 && sa.port == 53);
     assert(NSC(&p, CALDERA_SYS_RECVFROM, 3, ubuf, 64, 0) == 5);                                                /* the source address is optional */
     assert(NSC(&p, CALDERA_SYS_RECVFROM, 3, 0x10, 64, 0) == CALDERA_E_FAULT && NSC(&p, CALDERA_SYS_RECVFROM, 3, ubuf, 64, 0x10) == CALDERA_E_FAULT);
+    /* IPv6: the same descriptor, but addresses are 16 bytes in a caldera_sockaddr6 */
+    { caldera_sockaddr6 to = { { 0x20, 1, 0xd, 0xb8 }, 5353 }; assert(caldera_process_copy_out(&p, ubuf + 200, &to, sizeof to));
+      assert(NSC(&p, CALDERA_SYS_SENDTO6, 3, ubuf, 8, ubuf + 200) == 8 && !memcmp(ns6_last, to.ip, 16) && ns6_port == 5353);
+      assert(NSC(&p, CALDERA_SYS_SENDTO6, 3, ubuf, 1233, ubuf + 200) == CALDERA_E_INVAL && NSC(&p, CALDERA_SYS_SENDTO6, 3, 0x10, 8, ubuf + 200) == CALDERA_E_FAULT && NSC(&p, CALDERA_SYS_SENDTO6, 3, ubuf, 8, 0x10) == CALDERA_E_FAULT);
+      to.port = 0; assert(caldera_process_copy_out(&p, ubuf + 200, &to, sizeof to) && NSC(&p, CALDERA_SYS_SENDTO6, 3, ubuf, 8, ubuf + 200) == CALDERA_E_INVAL); to.port = 70000; assert(caldera_process_copy_out(&p, ubuf + 200, &to, sizeof to) && NSC(&p, CALDERA_SYS_SENDTO6, 3, ubuf, 8, ubuf + 200) == CALDERA_E_INVAL);
+      ns_ready = 0; assert(NSC(&p, CALDERA_SYS_RECVFROM6, 3, ubuf + 8, 64, ubuf + 300) == 5);                                                  /* slept, woke, got it */
+      caldera_sockaddr6 from6; assert(caldera_process_copy_in(&p, &from6, ubuf + 300, sizeof from6) && from6.ip[0] == 0xA0 && from6.ip[15] == 0xAF && from6.port == 5300);
+      assert(NSC(&p, CALDERA_SYS_RECVFROM6, 3, ubuf, 64, 0) == 5 && NSC(&p, CALDERA_SYS_RECVFROM6, 3, 0x10, 64, 0) == CALDERA_E_FAULT && NSC(&p, CALDERA_SYS_RECVFROM6, 3, ubuf, 64, 0x10) == CALDERA_E_FAULT);
+      UINT8 dst[16] = { 0xFE, 0xC0 }; dst[15] = 2; assert(caldera_process_copy_out(&p, ubuf + 400, dst, 16)); ns_ready = 0; ns6_ping_calls = 0;
+      assert(NSC(&p, CALDERA_SYS_PING6, ubuf + 400, 2500) == 3 && ns6_ping_calls == 2 && !memcmp(ns6_last, dst, 16) && ns6_port == 2500);        /* it waited once and then had the round trip */
+      assert(NSC(&p, CALDERA_SYS_PING6, ubuf + 400, 60001) == CALDERA_E_INVAL && NSC(&p, CALDERA_SYS_PING6, 0x10, 100) == CALDERA_E_FAULT);
+      { UINT32 sv = p.flags; p.flags &= ~CALDERA_CAP_NET; assert(NSC(&p, CALDERA_SYS_PING6, ubuf + 400, 100) == CALDERA_E_PERM); p.flags = sv; }
+      assert(NSC(&p, CALDERA_SYS_NETINFO6, ubuf + 500) == 0 && caldera_process_copy_in(&p, &from6, ubuf + 500, 4)); caldera_net6_info ni; assert(caldera_process_copy_in(&p, &ni, ubuf + 500, sizeof ni) && ni.global[0] == 0x11 && ni.have_global == 1 && ni.have_router == 0);
+      assert(NSC(&p, CALDERA_SYS_NETINFO6, 0x10) == CALDERA_E_FAULT); }
     assert(NSC(&p, CALDERA_SYS_SOCKTIMEOUT, 3, 1500) == 0 && ns_timeout_set == 1500 && NSC(&p, CALDERA_SYS_SOCKTIMEOUT, 3, 0x100000000ull) == CALDERA_E_INVAL);
     ns_ready = 0; ns_accept_calls = 0;
     assert(NSC(&p, CALDERA_SYS_LISTEN, 4, 0) == CALDERA_E_INVAL && NSC(&p, CALDERA_SYS_LISTEN, 4, 70000) == CALDERA_E_INVAL && NSC(&p, CALDERA_SYS_LISTEN, 4, 8080) == 0 && ns_listen_port == 8080);

@@ -78,6 +78,10 @@ typedef struct caldera_net_ops {
     int (*set_timeout)(int id, UINT32 ms);
     int (*listen)(int id, UINT16 port);
     int (*accept)(int id, int *new_id, const void **key);                         /* 0 with *new_id, E_AGAIN, or an error */
+    int (*sendto6)(int id, const void *data, UINT32 length, const UINT8 ip[16], UINT16 port);
+    int (*recvfrom6)(int id, void *buf, UINT32 capacity, UINT8 ip[16], UINT16 *port, const void **key);   /* datagram length, or E_AGAIN */
+    int (*ping6)(const UINT8 dst[16], UINT32 timeout_ms, const void **key);       /* round trip in ms, E_AGAIN while waiting, E_TIMEDOUT */
+    void (*info6)(caldera_net6_info *info);
 } caldera_net_ops;
 
 /* Services the syscall layer needs from the kernel. */

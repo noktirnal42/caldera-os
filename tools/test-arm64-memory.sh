@@ -165,6 +165,9 @@ build/tests/usb_hid_test
 python3 -I tools/gen_net6_script.py build/tests/net6-script.txt
 clang -std=c11 -Wall -Wextra -Werror $SAN tests/net6_test.c kernel/net.c kernel/net6.c -o build/tests/net6_test
 build/tests/net6_test build/tests/net6-script.txt
+python3 -I tools/gen_ipv6_vectors.py build/tests/ipv6-vectors.txt
+clang -std=c11 -Wall -Wextra -Werror $SAN tests/ipv6addr_test.c -o build/tests/ipv6addr_test
+build/tests/ipv6addr_test build/tests/ipv6-vectors.txt
 build/tests/winsrv_test
 build/tests/compositor_test
 clang -std=c11 -Wall -Wextra -Werror tests/bootcfg_test.c kernel/bootcfg.c -o build/tests/bootcfg_test_plain

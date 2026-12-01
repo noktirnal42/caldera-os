@@ -15,7 +15,7 @@ read OFFSET SIZE < <(python3 -I tools/make_gpt.py "$OUT" 48)
 mformat -i "$OUT@@$OFFSET" -F -c 1 -T $(( SIZE / 512 )) -v CALDERAFS ::
 for entry in "$WORK"/tree/*; do mcopy -i "$OUT@@$OFFSET" -s -m "$entry" ::/; done
 mmd -i "$OUT@@$OFFSET" ::/BIN
-for prog in init hello evil spin echo cat ls wc mkdir rm cp grep head pwd tail sort uniq touch mv tee find tr cut seq basename dirname sed sleep uptime diff nc host fetch httpd update random tether tetherd date ntp tz gdemo sh; do
+for prog in init hello evil spin echo cat ls wc mkdir rm cp grep head pwd tail sort uniq touch mv tee find tr cut seq basename dirname sed sleep uptime diff nc host fetch httpd update random tether tetherd date ntp tz gdemo ping6 sh; do
   [[ -f build/arm64/user/$prog.elf ]] && mcopy -i "$OUT@@$OFFSET" -o build/arm64/user/$prog.elf ::/BIN/${(U)prog}.ELF
 done
 mmd -i "$OUT@@$OFFSET" ::/ETC

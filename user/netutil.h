@@ -15,6 +15,8 @@ static inline uint32_t parse_ipv4(const char *s) {
     return parts == 4 ? ip : 0;
 }
 
+#include "ipv6addr.h"
+
 /* ---- DNS (A records) over UDP ---- */
 static inline int put_name(uint8_t *q, int cap, const char *name) {
     int n = 0;
@@ -40,6 +42,7 @@ static inline int skip_name(const uint8_t *m, int n, int pos) {
 
 /* Look up `name`; returns 0 with *ip set, 1 if the server said no / had no address, 2 on no reply or a send failure, 3 if sockets are not allowed,
  * 4 for a malformed name. */
+static inline int resolve_name6(const char *name, const uint8_t server[16], uint32_t *ip);
 static inline int resolve_name(const char *name, uint32_t server, uint32_t *ip) {
     int64_t fd = sys_socket(CALDERA_SOCK_UDP);
     if (fd == CALDERA_E_PERM) return 3;
@@ -54,6 +57,43 @@ static inline int resolve_name(const char *name, uint32_t server, uint32_t *ip) 
     for (int attempt = 0; attempt < 2; ++attempt) {
         if (sys_sendto((int)fd, q, (uint64_t)qlen, server, 53) < 0) { sys_close((int)fd); return 2; }
         int64_t got = sys_recvfrom((int)fd, r, sizeof r, 0);
+        if (got == CALDERA_E_TIMEDOUT) continue;
+        if (got < 12) { sys_close((int)fd); return 2; }
+        if (r[0] != (uint8_t)(id >> 8) || r[1] != (uint8_t)id || !(r[2] & 0x80)) continue;
+        sys_close((int)fd);
+        if ((r[3] & 15) != 0) return 1;
+        int pos = skip_name(r, (int)got, 12);
+        if (pos < 0) return 1;
+        pos += 4;
+        int an = (r[6] << 8) | r[7];
+        for (int i = 0; i < an && pos < got; ++i) {
+            pos = skip_name(r, (int)got, pos);
+            if (pos < 0 || pos + 10 > got) break;
+            int type = (r[pos] << 8) | r[pos + 1], rdlen = (r[pos + 8] << 8) | r[pos + 9];
+            pos += 10;
+            if (type == 1 && rdlen == 4 && pos + 4 <= got) { *ip = ((uint32_t)r[pos] << 24) | ((uint32_t)r[pos + 1] << 16) | ((uint32_t)r[pos + 2] << 8) | r[pos + 3]; return 0; }
+            pos += rdlen;
+        }
+        return 1;
+    }
+    sys_close((int)fd);
+    return 2;
+}
+static inline int resolve_name6(const char *name, const uint8_t server[16], uint32_t *ip) {
+    int64_t fd = sys_socket(CALDERA_SOCK_UDP6);
+    if (fd == CALDERA_E_PERM) return 3;
+    if (fd < 0) return 2;
+    sys_socktimeout((int)fd, 2000);
+    uint8_t q[300], r[600];
+    uint16_t id = 0xCA1D;
+    memset(q, 0, 12); q[0] = (uint8_t)(id >> 8); q[1] = (uint8_t)id; q[2] = 1; q[5] = 1;
+    int n = put_name(q + 12, (int)sizeof q - 12 - 4, name);
+    if (n < 0) { sys_close((int)fd); return 4; }
+    int qlen = 12 + n; q[qlen++] = 0; q[qlen++] = 1; q[qlen++] = 0; q[qlen++] = 1;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        caldera_sockaddr6 sv; memcpy(sv.ip, server, 16); sv.port = 53;
+        if (sys_sendto6((int)fd, q, (uint64_t)qlen, &sv) < 0) { sys_close((int)fd); return 2; }
+        int64_t got = sys_recvfrom6((int)fd, r, sizeof r, 0);
         if (got == CALDERA_E_TIMEDOUT) continue;
         if (got < 12) { sys_close((int)fd); return 2; }
         if (r[0] != (uint8_t)(id >> 8) || r[1] != (uint8_t)id || !(r[2] & 0x80)) continue;

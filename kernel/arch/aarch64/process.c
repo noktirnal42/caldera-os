@@ -293,14 +293,44 @@ static INT64 net_syscall(caldera_process *p, UINT64 nr, const UINT64 a[6], const
     if (!n) return CALDERA_E_NONET;
     if (nr == CALDERA_SYS_SOCKET) {
         if (!(p->flags & CALDERA_CAP_NET)) return CALDERA_E_PERM;
-        if (a[0] != CALDERA_SOCK_UDP && a[0] != CALDERA_SOCK_TCP) return CALDERA_E_INVAL;
+        if (a[0] != CALDERA_SOCK_UDP && a[0] != CALDERA_SOCK_TCP && a[0] != CALDERA_SOCK_UDP6) return CALDERA_E_INVAL;
         int id = n->socket((int)a[0]);
         return id < 0 ? id : caldera_vfs_make_socket(v, &p->fds, id);
+    }
+    if (nr == CALDERA_SYS_PING6) {
+        if (!(p->flags & CALDERA_CAP_NET)) return CALDERA_E_PERM;
+        UINT8 dst[16]; if (a[1] > 60000) return CALDERA_E_INVAL; if (!caldera_process_copy_in(p, dst, a[0], 16)) return CALDERA_E_FAULT;
+        const void *k6 = 0;
+        for (;;) { int r = n->ping6(dst, (UINT32)a[1], &k6); if (r != CALDERA_E_AGAIN) return r; if (!k6 || !ops->block || !safe_block(p, ops, k6)) return CALDERA_E_AGAIN; }
+    }
+    if (nr == CALDERA_SYS_NETINFO6) {
+        caldera_net6_info info; if (!user_range(p, a[0], sizeof info, 1)) return CALDERA_E_FAULT;
+        n->info6(&info); return caldera_process_copy_out(p, a[0], &info, sizeof info) ? 0 : CALDERA_E_FAULT;
     }
     int id = caldera_vfs_socket_id(v, &p->fds, (int)a[0]);
     if (id < 0) return id;
     const void *key = 0;
     switch (nr) {
+    case CALDERA_SYS_SENDTO6: {
+        UINT8 buf[CALDERA_SOCK6_UDP_MAX]; caldera_sockaddr6 to;
+        if (a[2] > CALDERA_SOCK6_UDP_MAX) return CALDERA_E_INVAL;
+        if (!caldera_process_copy_in(p, &to, a[3], sizeof to) || !caldera_process_copy_in(p, buf, a[1], a[2])) return CALDERA_E_FAULT;
+        if (to.port == 0 || to.port > 65535) return CALDERA_E_INVAL;
+        return n->sendto6(id, buf, (UINT32)a[2], to.ip, (UINT16)to.port);
+    }
+    case CALDERA_SYS_RECVFROM6: {
+        UINT8 buf[CALDERA_SOCK6_UDP_MAX]; UINT64 cap = a[2] > CALDERA_SOCK6_UDP_MAX ? CALDERA_SOCK6_UDP_MAX : a[2];
+        if (!user_range(p, a[1], cap, 1) || (a[3] && !user_range(p, a[3], sizeof(caldera_sockaddr6), 1))) return CALDERA_E_FAULT;
+        caldera_sockaddr6 from; UINT16 port = 0;
+        for (;;) {
+            int r = n->recvfrom6(id, buf, (UINT32)cap, from.ip, &port, &key);
+            if (r == CALDERA_E_AGAIN) { if (!key || !ops->block || !safe_block(p, ops, key)) return CALDERA_E_AGAIN; continue; }
+            if (r < 0) return r;
+            if (!caldera_process_copy_out(p, a[1], buf, (UINT64)r)) return CALDERA_E_FAULT;
+            from.port = port; if (a[3] && !caldera_process_copy_out(p, a[3], &from, sizeof from)) return CALDERA_E_FAULT;
+            return r;
+        }
+    }
     case CALDERA_SYS_BIND:
         if (a[1] == 0 || a[1] > 65535) return CALDERA_E_INVAL;
         return n->bind(id, (UINT16)a[1]);
@@ -652,7 +682,7 @@ static INT64 syscall_inner(caldera_process *p, UINT64 nr, const UINT64 a[6], con
         if (!ops->kill) return CALDERA_E_NOSYS;
         if (a[0] == p->pid) return CALDERA_E_INVAL;
         return ops->kill(p, a[0]);
-    case CALDERA_SYS_SOCKET: case CALDERA_SYS_BIND: case CALDERA_SYS_CONNECT: case CALDERA_SYS_SENDTO: case CALDERA_SYS_RECVFROM: case CALDERA_SYS_SOCKTIMEOUT: case CALDERA_SYS_LISTEN: case CALDERA_SYS_ACCEPT:
+    case CALDERA_SYS_SENDTO6: case CALDERA_SYS_RECVFROM6: case CALDERA_SYS_PING6: case CALDERA_SYS_NETINFO6: case CALDERA_SYS_SOCKET: case CALDERA_SYS_BIND: case CALDERA_SYS_CONNECT: case CALDERA_SYS_SENDTO: case CALDERA_SYS_RECVFROM: case CALDERA_SYS_SOCKTIMEOUT: case CALDERA_SYS_LISTEN: case CALDERA_SYS_ACCEPT:
         return net_syscall(p, nr, a, ops);
     default:
         if (nr >= CALDERA_SYS_OPEN && nr <= CALDERA_SYS_GETCWD) return ops->vfs ? file_syscall(p, nr, a, ops) : CALDERA_E_NOSYS;

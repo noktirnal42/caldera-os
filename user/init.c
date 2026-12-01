@@ -517,6 +517,37 @@ int main(int argc, char **argv) {
                   char *n5[] = { "ntp", "-s", "-p", "12300", "10.0.2.2", 0 }; np = sys_spawn("/BIN/NTP.ELF", n5, CALDERA_CAP_NET); sys_wait(np, &status); check_eq(status, 3, "ntp -s without the TIME right is refused");
                   if (!fails) printf("init: ntp ok\n");
               } }
+            /* IPv6 from user space (ping6, UDP over IPv6 sockets, a DNS query over IPv6), only when the harness asks: tools/test-ipv6.sh */
+            { caldera_user_stat n6;
+              if (sys_stat("/ETC/NET6.ON", &n6) == 0) {
+                  spawn_caps = CALDERA_CAP_NET; int got_addr = 0;
+                  for (int tries = 0; tries < 40 && !got_addr; ++tries) { char *a0[] = { "ping6", 0 }; int dn = run_capture("/BIN/PING6.ELF", a0, -1, out, sizeof out, &status); if (dn > 0 && contains(out, "global     fec0:")) got_addr = 1; else sys_sleep(250); }
+                  check(got_addr, "ping6: the router advertisement gave the system a global IPv6 address");
+                  char *a1[] = { "ping6", "-c", "2", "fec0::2", 0 }; int dn = run_capture("/BIN/PING6.ELF", a1, -1, out, sizeof out, &status);
+                  check(status == 0 && dn > 0 && contains(out, "reply from fec0::2: time="), "ping6 reaches the gateway fec0::2 over ICMPv6");
+                  printf("init: ping6 output: %s", out);
+                  char *a2[] = { "ping6", "-c", "1", "fec0::dead", 0 }; dn = run_capture("/BIN/PING6.ELF", a2, -1, out, sizeof out, &status);
+                  check(status == 1 && contains(out, "no reply from fec0::dead"), "ping6 to an address nobody has gets no reply (exit 1)");
+                  char *a3[] = { "ping6", "not-an-address", 0 }; run_capture("/BIN/PING6.ELF", a3, -1, out, sizeof out, &status); check_eq(status, 2, "ping6 refuses a malformed address");
+                  char *a4[] = { "ping6", "-c", "1", "fec0::2", 0 }; spawn_caps = 0; run_capture("/BIN/PING6.ELF", a4, -1, out, sizeof out, &status); check_eq(status, 3, "ping6 without the network right is refused"); spawn_caps = CALDERA_CAP_NET;
+                  char *a5[] = { "host", "-6", "example.com", 0 }; dn = run_capture("/BIN/HOST.ELF", a5, -1, out, sizeof out, &status);
+                  check(status == 0 && contains(out, "example.com has address ") && contains(out, "(asked over IPv6)"), "host -6: a DNS query over IPv6 (to QEMU's resolver at fec0::3, which asks the host's resolver: needs internet) is answered");
+                  printf("init: host -6 status %d bytes %d output: %s", (int)status, dn, out);
+                  /* UDP over IPv6 to a Python echo server on the host (reached as fec0::2) */
+                  int64_t fd6 = sys_socket(CALDERA_SOCK_UDP6); check(fd6 >= 0, "an IPv6 UDP socket");
+                  if (fd6 >= 0) {
+                      sys_socktimeout((int)fd6, 2000); caldera_sockaddr6 to; for (int i = 0; i < 16; ++i) to.ip[i] = 0; to.ip[0] = 0xFE; to.ip[1] = 0xC0; to.ip[15] = 2; to.port = 18650;
+                      int good = 0; for (int k = 0; k < 5; ++k) {
+                          char msg[24]; for (int i = 0; i < 20; ++i) msg[i] = (char)('a' + (i + k) % 26);
+                          int64_t sr = sys_sendto6((int)fd6, msg, 20, &to); char back[64]; caldera_sockaddr6 from; int64_t rr = sys_recvfrom6((int)fd6, back, sizeof back, &from);
+                          if (sr == 20 && rr == 20 && !memcmp(back, msg, 20) && from.port == 18650 && from.ip[15] == 2) ++good;
+                      }
+                      check_eq(good, 5, "five IPv6 UDP datagrams are echoed back intact by the host");
+                      sys_close((int)fd6);
+                  }
+                  spawn_caps = 0;
+                  if (!fails) printf("init: ipv6 ok\n");
+              } }
             /* Time zones, leap seconds, slewing and authenticated NTP, only when the harness asks: tools/test-time.sh (it starts the NTP servers and compares what is printed here with Python) */
             { caldera_user_stat tmk;
               if (sys_stat("/ETC/TIME.ON", &tmk) == 0) {

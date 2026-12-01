@@ -71,6 +71,7 @@ int caldera_netsvc_start(caldera_pmm *pmm) {
     while (now_ms() - t0 < 8000 && caldera_dhcp_status(&net) != DHCP_BOUND && caldera_dhcp_status(&net) != DHCP_FAILED) pump_once();
     if (caldera_dhcp_status(&net) != DHCP_BOUND) { caldera_vnet_shutdown(&vn); return 0; }
     for (int i = 0; i < MAX_SOCKETS; ++i) socks[i].used = 0;
+    caldera_net6_start(&net, now_ms());                         /* IPv6: router solicitation; the address arrives with the advertisement */
     active = 1;
     return 1;
 }
@@ -117,7 +118,8 @@ static void close_socket(int id) {
         return;
     }
     if (s->idx >= 0) {
-        if (s->kind == CALDERA_SOCK_UDP) caldera_udp_close(&net, s->idx);
+        if (s->kind == CALDERA_SOCK_UDP6) caldera_udp6_close(&net, s->idx);
+        else if (s->kind == CALDERA_SOCK_UDP) caldera_udp_close(&net, s->idx);
         else if (caldera_tcp_get_state(&net, s->idx) == TCP_ESTABLISHED || caldera_tcp_get_state(&net, s->idx) == TCP_CLOSE_WAIT) caldera_tcp_close(&net, s->idx);
         else caldera_tcp_abort(&net, s->idx);
     }
@@ -135,8 +137,8 @@ static int done(sock_t *s, int r) { s->waiting = 0; return r; }
 static int s_bind(int id, UINT16 port) {
     sock_t *s = get(id);
     if (!s) return CALDERA_E_BADHANDLE;
-    if (s->kind != CALDERA_SOCK_UDP || s->idx >= 0) return CALDERA_E_INVAL;
-    int u = caldera_udp_open(&net, port);
+    if ((s->kind != CALDERA_SOCK_UDP && s->kind != CALDERA_SOCK_UDP6) || s->idx >= 0) return CALDERA_E_INVAL;
+    int u = s->kind == CALDERA_SOCK_UDP6 ? caldera_udp6_open(&net, port) : caldera_udp_open(&net, port);
     if (u < 0) return CALDERA_E_NOSPC;
     s->idx = u;
     return 0;
@@ -179,6 +181,36 @@ static int s_recvfrom(int id, void *buf, UINT32 cap, UINT32 *ip, UINT16 *port, c
     if (n < 0) return done(s, CALDERA_E_INVAL);                  /* the datagram did not fit in the caller's buffer and was dropped */
     *key = &key_object;
     return would_block(s);
+}
+static int s_sendto6(int id, const void *data, UINT32 length, const UINT8 ip[16], UINT16 port) {
+    sock_t *s = get(id);
+    if (!s) return CALDERA_E_BADHANDLE;
+    if (s->kind != CALDERA_SOCK_UDP6) return CALDERA_E_INVAL;
+    if (s->idx < 0) { int u = -1; for (int tries = 0; tries < 50 && u < 0; ++tries) { u = caldera_udp6_open(&net, next_ephemeral); if (++next_ephemeral < 40000) next_ephemeral = 40000; } if (u < 0) return CALDERA_E_NOSPC; s->idx = u; }
+    return caldera_udp6_send(&net, s->idx, ip, port, data, length) >= 0 ? (int)length : CALDERA_E_IO;
+}
+static int s_recvfrom6(int id, void *buf, UINT32 cap, UINT8 ip[16], UINT16 *port, const void **key) {
+    sock_t *s = get(id);
+    if (!s) return CALDERA_E_BADHANDLE;
+    if (s->kind != CALDERA_SOCK_UDP6 || s->idx < 0) return CALDERA_E_INVAL;
+    int n = caldera_udp6_recv(&net, s->idx, buf, cap, ip, port);
+    if (n > 0) return done(s, n);
+    if (n < 0) return done(s, CALDERA_E_INVAL);
+    *key = &key_object;
+    return would_block(s);
+}
+static struct { int waiting; UINT64 since; } ping6_state;
+static int s_ping6(const UINT8 dst[16], UINT32 timeout_ms, const void **key) {
+    if (!active) return CALDERA_E_NONET;
+    UINT64 rtt;
+    if (!ping6_state.waiting) { ping6_state.waiting = 1; ping6_state.since = now_ms(); caldera_net6_ping(&net, dst, 0xCA1F, 1, 32); }
+    if (caldera_net6_ping_result(&net, &rtt)) { ping6_state.waiting = 0; return (int)rtt; }
+    if (now_ms() - ping6_state.since >= (timeout_ms ? timeout_ms : 3000)) { ping6_state.waiting = 0; return CALDERA_E_TIMEDOUT; }
+    *key = &key_object; return CALDERA_E_AGAIN;
+}
+static void s_info6(caldera_net6_info *info) {
+    for (int i = 0; i < 16; ++i) { info->global[i] = net.v6.addr[i]; info->link_local[i] = net.v6.ll[i]; info->router[i] = net.v6.router[i]; }
+    info->have_global = (UINT32)net.v6.have_addr; info->have_router = (UINT32)net.v6.have_router;
 }
 static int s_timeout(int id, UINT32 ms) { sock_t *s = get(id); if (!s) return CALDERA_E_BADHANDLE; s->timeout_ms = ms; return 0; }
 
@@ -270,6 +302,6 @@ int caldera_netsvc_sock_ready(void *ctx, int id, UINT32 events) {
 }
 static void v_close(void *ctx, int id) { (void)ctx; close_socket(id); }
 
-static const caldera_net_ops NOPS = { s_socket, s_bind, s_connect, s_sendto, s_recvfrom, s_timeout, s_listen, s_accept };
+static const caldera_net_ops NOPS = { s_socket, s_bind, s_connect, s_sendto, s_recvfrom, s_timeout, s_listen, s_accept, s_sendto6, s_recvfrom6, s_ping6, s_info6 };
 const caldera_net_ops *caldera_netsvc_ops(void) { return active ? &NOPS : 0; }
 void caldera_netsvc_attach(caldera_vfs *v) { caldera_vfs_set_sockets(v, v_read, v_write, v_close, &key_object); }
