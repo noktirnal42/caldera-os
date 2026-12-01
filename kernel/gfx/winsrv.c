@@ -29,6 +29,11 @@ int winsrv_resize(winsrv *s, uint32_t id, uint32_t owner, int w, int h) {
     if (c->px && s->release) s->release(c->px, (uint64_t)c->w * (uint64_t)c->h * 4);
     c->px = px; c->w = w; c->h = h; ++s->generation; return 1;
 }
+int winsrv_set_role(winsrv *s, uint32_t id, uint32_t owner, int role, int x, int y) {
+    win_client *c = winsrv_get(s, id, owner); if (!c || role < 0 || role > 4) return 0;
+    if ((role == 1 || role == 2) && c->h > WIN_MAX_BAR_H) return 0;
+    c->role = role; c->role_x = x; c->role_y = y; ++s->generation; return 1;
+}
 int winsrv_close(winsrv *s, uint32_t id, uint32_t owner) { win_client *c = winsrv_get(s, id, owner); if (!c) return 0; drop(s, c); return 1; }
 unsigned winsrv_close_owner(winsrv *s, uint32_t owner) { unsigned n = 0; for (int i = 0; i < WIN_MAX; ++i) if (s->w[i].used && s->w[i].owner == owner) { drop(s, &s->w[i]); ++n; } return n; }
 int winsrv_push_event(winsrv *s, uint32_t id, const win_event *e) {

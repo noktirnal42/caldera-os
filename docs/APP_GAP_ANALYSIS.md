@@ -397,7 +397,7 @@ A `NOW` app is buildable in C against the ABI as it stands, in the repo's own me
 | Address space | one 2 MiB window at 0x400000: image, bss, guard page, 8 KiB stack; frames over 5000 bytes are build errors | no `malloc`; all buffers static; editor files and decoded images must fit in about 1.5 MiB |
 | Floating point | traps at EL0 (`CPACR_EL1.FPEN=01`, `process_kernel.c`); built `-mgeneral-regs-only` | no `double`, no libm, no JPEG with float IDCT, no TrueType with float, no Lua/JS as shipped; fixed point and integers only |
 | Processes and tasks | 8 user processes (`CALDERA_PROCESS_TABLE`), 12 kernel tasks | init, a shell, a terminal, files and editor already approach the limit; services will not fit |
-| Windows | 8 system-wide, 2 per process, 64x48 to 640x480, 0xRRGGBB, picture mapped at 0x1000000 + slot x 2 MiB | no large documents or images on screen; no per-app popups or tool windows |
+| Windows | **updated 2026-12-01 (P1b):** 16 system-wide, 8 per process, 16x16 to 2048x1536, 0xRRGGBB, picture mapped at 0x1000000 + slot x 16 MiB; roles bar, dock, popup, dialog; scroll, focus and close-request events | UTF-8 text-input events and a window-resize-by-program API remain; large windows need contiguous RAM |
 | Window events | `MOVE DOWN UP KEY RESIZE` only | no scroll wheel, focus-in/out, close request, text-input (UTF-8) or drag events |
 | Files | FAT32 only, one volume, path at most 128 bytes, 16 fds, `stat` returns size and is-dir, no rename, no timestamps, no permissions, no symlinks | a file manager cannot rename or show dates; `mv` is copy then remove |
 | Text | ASCII 32..126, 5x7 glyphs in a 5x9 cell, 6 px advance at scale 1, integer scaling, no Unicode, no kerning | non-Latin text is impossible; UI is uppercase by convention |

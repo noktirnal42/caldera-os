@@ -176,7 +176,7 @@ static int user_range(const caldera_process *p, UINT64 uva, UINT64 n, int write)
 }
 
 int caldera_process_map_shared(caldera_process *p, UINT64 uva, UINT64 pa, UINT64 pages) {
-    if (!p || p->state != PROC_READY || !p->user_rw_attrs || !pages || pages > 512 || ((uva | pa) & (PAGE - 1)) || uva < 0x1000000ULL || uva + pages * PAGE > 0x40000000ULL) return 0;
+    if (!p || p->state != PROC_READY || !p->user_rw_attrs || !pages || pages > 4096 || ((uva | pa) & (PAGE - 1)) || uva < 0x1000000ULL || uva + pages * PAGE > 0x40000000ULL) return 0;
     return caldera_pt_map(&p->pt, uva, pa, pages * PAGE, p->user_rw_attrs);
 }
 void caldera_process_unmap_shared(caldera_process *p, UINT64 uva, UINT64 pages) { if (p && p->pt.root && pages) caldera_pt_unmap(&p->pt, uva, pages * PAGE); }

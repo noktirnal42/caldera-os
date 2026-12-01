@@ -39,6 +39,8 @@ int main(void) {
                 if (nw >= 64 && nh >= 48 && sys_window(CALDERA_WIN_RESIZE, (uint64_t)id, (uint64_t)nw, (uint64_t)nh) == 0) { pix = (uint32_t *)(uintptr_t)sys_window(CALDERA_WIN_MAP, (uint64_t)id, 0, 0); cw = nw; ch = nh; redraw = 1; printf("gdemo: resized %dx%d\n", cw, ch); }
                 continue;
             }
+            if (e.kind == CALDERA_WINEV_CLOSE) { printf("gdemo: close requested, exiting\n"); sys_window(CALDERA_WIN_CLOSE, (uint64_t)id, 0, 0); return 0; }
+            if (e.kind == CALDERA_WINEV_SCROLL || e.kind == CALDERA_WINEV_FOCUS) continue;
             gui_action a;
             if (gui_event(&g, e.kind, e.x, e.y, e.button_or_key, e.mods, &a)) {
                 if (a.kind == GUI_ACT_CLICK && a.widget == btn) { ++clicks; char t[24] = "CLICKS: "; num(t + 8, clicks); gui_set_text(&g, w_clicks, t); printf("gdemo: button clicked %d\n", clicks); }

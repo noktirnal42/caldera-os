@@ -81,10 +81,11 @@ static void test_std_and_open(void) {
     int n = 2; while (caldera_vfs_open(&vfs, &t, "/f", CALDERA_O_RDONLY) >= 0) ++n;
     assert(n == (int)CALDERA_MAX_FDS && caldera_vfs_open(&vfs, &t, "/f", CALDERA_O_RDONLY) == CALDERA_E_MFILE);
     caldera_fdtable_close_all(&vfs, &t);
-    caldera_fdtable many[5]; int opened = 0;
-    for (int i = 0; i < 5; ++i) { caldera_fdtable_init(&many[i]); for (int k = 0; k < 16; ++k) { int r = caldera_vfs_open(&vfs, &many[i], "/f", CALDERA_O_RDONLY); if (r >= 0) ++opened; else { assert(r == CALDERA_E_MFILE); break; } } }
+    enum { MANY = CALDERA_VFS_OBJECTS / CALDERA_MAX_FDS + 2 };
+    caldera_fdtable many[MANY]; int opened = 0;
+    for (int i = 0; i < MANY; ++i) { caldera_fdtable_init(&many[i]); for (int k = 0; k < (int)CALDERA_MAX_FDS; ++k) { int r = caldera_vfs_open(&vfs, &many[i], "/f", CALDERA_O_RDONLY); if (r >= 0) ++opened; else { assert(r == CALDERA_E_MFILE); break; } } }
     assert(opened == (int)CALDERA_VFS_OBJECTS);                                       /* the pool is shared by every process */
-    for (int i = 0; i < 5; ++i) caldera_fdtable_close_all(&vfs, &many[i]);
+    for (int i = 0; i < MANY; ++i) caldera_fdtable_close_all(&vfs, &many[i]);
     assert(caldera_vfs_objects_in_use(&vfs) == 0);
 }
 
@@ -190,10 +191,10 @@ static void test_pipes(void) {
     assert(caldera_vfs_objects_in_use(&vfs) == 0);
     /* the pipe table is finite and slots are recycled */
     for (int round = 0; round < 40; ++round) { assert(caldera_vfs_make_pipe(&vfs, &t, fds) == 0); caldera_fdtable_close_all(&vfs, &t); }
-    caldera_fdtable tt[5]; int made = 0;
-    for (int i = 0; i < 5; ++i) { caldera_fdtable_init(&tt[i]); for (int k = 0; k < 4; ++k) { int pf[2]; int r = caldera_vfs_make_pipe(&vfs, &tt[i], pf); if (r == 0) ++made; else { assert(r == CALDERA_E_MFILE); break; } } }
+    caldera_fdtable tt[CALDERA_VFS_PIPES / 2 + 2]; int made = 0;
+    for (int i = 0; i < (int)(CALDERA_VFS_PIPES / 2 + 2); ++i) { caldera_fdtable_init(&tt[i]); for (int k = 0; k < 4; ++k) { int pf[2]; int r = caldera_vfs_make_pipe(&vfs, &tt[i], pf); if (r == 0) ++made; else { assert(r == CALDERA_E_MFILE); break; } } }
     assert(made == (int)CALDERA_VFS_PIPES);
-    for (int i = 0; i < 5; ++i) caldera_fdtable_close_all(&vfs, &tt[i]);
+    for (int i = 0; i < (int)(CALDERA_VFS_PIPES / 2 + 2); ++i) caldera_fdtable_close_all(&vfs, &tt[i]);
     assert(caldera_vfs_objects_in_use(&vfs) == 0);
 }
 
@@ -205,7 +206,7 @@ static void test_dup_and_inherit(void) {
     /* dup2 shares one offset: a read through one descriptor moves the other */
     assert(caldera_vfs_dup2(&vfs, &t, fd, 7) == 7 && caldera_vfs_lseek(&vfs, &t, fd, 2, CALDERA_SEEK_SET) == 2);
     char b[8]; assert(rd(&t, 7, b, 3) == 3 && !memcmp(b, "234", 3) && caldera_vfs_lseek(&vfs, &t, fd, 0, CALDERA_SEEK_CUR) == 5);
-    assert(caldera_vfs_dup2(&vfs, &t, fd, fd) == fd && caldera_vfs_dup2(&vfs, &t, 9, 3) == CALDERA_E_BADHANDLE && caldera_vfs_dup2(&vfs, &t, fd, 16) == CALDERA_E_BADHANDLE && caldera_vfs_dup2(&vfs, &t, fd, -1) == CALDERA_E_BADHANDLE);
+    assert(caldera_vfs_dup2(&vfs, &t, fd, fd) == fd && caldera_vfs_dup2(&vfs, &t, 9, 3) == CALDERA_E_BADHANDLE && caldera_vfs_dup2(&vfs, &t, fd, (int)CALDERA_MAX_FDS) == CALDERA_E_BADHANDLE && caldera_vfs_dup2(&vfs, &t, fd, -1) == CALDERA_E_BADHANDLE);
     caldera_vfs_close(&vfs, &t, fd); assert(rd(&t, 7, b, 2) == 2 && !memcmp(b, "56", 2));     /* the object lives while any descriptor does */
     assert(caldera_vfs_objects_in_use(&vfs) == 1);
     /* dup2 onto an open descriptor closes it first: here it releases the last write end, producing end-of-file */

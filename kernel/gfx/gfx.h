@@ -41,7 +41,7 @@ void caldera_gfx_wallpaper(const caldera_surface *s, int x, int y, int w, int h,
 #include "wm.h"
 /* client_draw (optional): called for every window; returns 1 if it drew that window's body (a user program's picture) so the sample content is skipped. */
 typedef int (*caldera_client_draw)(void *ctx, int wm_id, const caldera_surface *s, int bx, int by, int bw, int bh);
-typedef struct { const char *title; const char *const *lines; unsigned line_count; const char *status; const char *typed; caldera_client_draw client_draw; void *client_ctx; } caldera_desktop_content;
+typedef struct { const char *title; const char *const *lines; unsigned line_count; const char *status; const char *typed; caldera_client_draw client_draw; void *client_ctx; int has_bar, has_dock; } caldera_desktop_content;
 void caldera_desktop_draw(const caldera_surface *s, const caldera_desktop_content *c);        /* the static preview: wallpaper, scripted drag, windows, chrome */
 /* Pieces for the live compositor: draw the wallpaper once into a cache, then per frame the windows (from a wm_t) and the chrome (top bar and dock) over it. */
 void caldera_desktop_layout(wm_t *wm, int w, int h);                                          /* wm_init plus the three windows in their home places */

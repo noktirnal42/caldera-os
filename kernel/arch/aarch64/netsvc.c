@@ -49,6 +49,8 @@ static int pump_once(void) {
     return got;
 }
 
+/* One network state for the whole kernel image: the boot-time network test (net_bringup.c) runs before the service starts and after it has stopped, never at the same time. */
+caldera_net *caldera_netsvc_storage(void) { return &net; }
 int caldera_netsvc_active(void) { return active; }
 UINT32 caldera_netsvc_ip(void) { return active ? net.ip : 0; }
 UINT64 caldera_netsvc_sockets_open(void) { UINT64 n = 0; for (int i = 0; i < MAX_SOCKETS; ++i) n += socks[i].used; return n; }

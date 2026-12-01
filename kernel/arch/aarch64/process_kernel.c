@@ -282,7 +282,7 @@ static INT64 ops_window(caldera_process *p, UINT64 op, UINT64 a1, UINT64 a2, UIN
     win_client *w = winsrv_get(srv, (UINT32)a1, p->pid);
     if (!w || a1 > 0xFFFFFFFFull) return CALDERA_E_BADHANDLE;
     if (op == CALDERA_WIN_MAP) {
-        UINT64 uva = 0x1000000ULL + (UINT64)(w - srv->w) * 0x200000ULL, pages = ((UINT64)w->w * (UINT64)w->h * 4 + 4095) / 4096;
+        UINT64 uva = WIN_UVA_BASE + (UINT64)(w - srv->w) * WIN_UVA_SPAN, pages = ((UINT64)w->w * (UINT64)w->h * 4 + 4095) / 4096;
         if (w->uva) return (INT64)w->uva;
         if (!caldera_process_map_shared(p, uva, (UINT64)(UINTN)w->px, pages)) return CALDERA_E_NOMEM;
         w->uva = uva; return (INT64)uva;
@@ -296,6 +296,13 @@ static INT64 ops_window(caldera_process *p, UINT64 op, UINT64 a1, UINT64 a2, UIN
         return caldera_process_copy_out(p, a2, &out, sizeof out) ? 1 : CALDERA_E_FAULT;
     }
     if (op == CALDERA_WIN_RESIZE) { if (a2 > WIN_MAX_W || a3 > WIN_MAX_H) return CALDERA_E_INVAL; return winsrv_resize(srv, (UINT32)a1, p->pid, (int)a2, (int)a3) ? 0 : CALDERA_E_INVAL; }
+    if (op == CALDERA_WIN_ROLE) {
+        if (a2 > 4) return CALDERA_E_INVAL;
+        if ((a2 == CALDERA_WINROLE_BAR || a2 == CALDERA_WINROLE_DOCK) && !(p->flags & CALDERA_CAP_SHELL)) return CALDERA_E_PERM;
+        for (int i = 0; i < WIN_MAX; ++i) if ((a2 == CALDERA_WINROLE_BAR || a2 == CALDERA_WINROLE_DOCK) && srv->w[i].used && srv->w[i].role == (int)a2 && &srv->w[i] != w) return CALDERA_E_EXIST;
+        int x = (int)(int16_t)(a3 & 0xFFFF), y = (int)(int16_t)((a3 >> 16) & 0xFFFF);
+        return winsrv_set_role(srv, (UINT32)a1, p->pid, (int)a2, x, y) ? 0 : CALDERA_E_INVAL;
+    }
     if (op == CALDERA_WIN_CLOSE) return winsrv_close(srv, (UINT32)a1, p->pid) ? 0 : CALDERA_E_BADHANDLE;
     return CALDERA_E_INVAL;
 }
@@ -303,7 +310,7 @@ static void ops_sysinfo(caldera_sysinfo *si) {
     si->uptime_ms = ops_now();
     if (exec_pmm) { si->mem_total = exec_pmm->pages * CALDERA_PAGE_SIZE; si->mem_free = exec_pmm->free_pages * CALDERA_PAGE_SIZE; }
     si->procs_max = CALDERA_PROCESS_TABLE; si->procs_used = caldera_process_table_used();
-    si->windows_max = 8; si->fds_max = CALDERA_MAX_FDS; si->cpus = 1;
+    si->windows_max = WIN_MAX; si->fds_max = CALDERA_MAX_FDS; si->cpus = 1; caldera_gui_screen(&si->screen_w, &si->screen_h);
 }
 static int ops_procinfo(UINT32 index, caldera_procinfo *pi) {
     UINT32 seen = 0;

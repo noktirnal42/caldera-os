@@ -13,7 +13,7 @@ int caldera_desktop_show(const CALDERA_HANDOFF *h) {
     int64_t now = caldera_wall_now_us();
     if (now > 0) { char t[20]; caldera_format_bar(now / 1000000, t); unsigned i = 0; for (; t[i] && i < 24; ++i) status[i] = t[i]; const char *tail = " UTC  PREVIEW"; for (unsigned k = 0; tail[k]; ++k) status[i++] = tail[k]; status[i] = 0; }
     else { const char *s = "NO CLOCK  PREVIEW"; unsigned i = 0; for (; s[i]; ++i) status[i] = s[i]; status[i] = 0; }
-    caldera_desktop_content c = { "Strata", lines, 4, status, 0, 0, 0 };
+    caldera_desktop_content c = { "Strata", lines, 4, status, 0, 0, 0, 0, 0 };
     caldera_desktop_draw(&s, &c);
     return 1;
 }

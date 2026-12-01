@@ -18,7 +18,8 @@ python3 -I tools/test-time.py serve "$WORK" > "$WORK/server.log" 2>&1 &
 SRV=$!; sleep 1
 ( CALDERA_FS_IMAGE="$IMG" zsh tools/run-qemu-arm64.sh > "$LOG" 2>&1 & )
 for i in $(seq 1 300); do grep -aq "init: processes, pipes, files, directories and the utilities all ok\|check(s) FAILED" "$LOG" && break; sleep 2; done
-sleep 2
+for i in $(seq 1 40); do grep -aq " IST  LIVE" "$LOG" && break; sleep 2; done    # the desktop starts after the boot tests: wait for its first top-bar line (a fixed 2 s was a race)
+sleep 1
 tr -d '\r' < "$LOG" | grep -a "init: slew\|init: leap\|init: date showed\|init: time ok\|FAILED" | cut -c1-200
 python3 -I tools/test-time.py verify "$WORK" "$LOG"
 rc=$?

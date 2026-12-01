@@ -37,7 +37,7 @@ enum {
     CALDERA_SYS_LISTEN = 31,      /* (fd, port) TCP: accept connections on this port (one waiting connection at a time) */
     CALDERA_SYS_ACCEPT = 32,      /* (fd) wait for a connection; returns a new socket descriptor for it (the listening one keeps listening) */
     CALDERA_SYS_GETRANDOM = 34,   /* (buf*, len, flags) fills up to 256 random bytes and returns the count; E_NORANDOM until the kernel holds a hardware seed unless CALDERA_GRND_WEAK; see docs/RANDOM.md */
-    CALDERA_SYS_POLL = 35,        /* (caldera_pollfd* fds, nfds <= 16, timeout_ms) waits until a descriptor is ready; returns how many have revents set, 0 on timeout. timeout 0 = just look, -1 = no limit, otherwise at most one hour. Regular files are always ready. */
+    CALDERA_SYS_POLL = 35,        /* (caldera_pollfd* fds, nfds <= 32 (CALDERA_MAX_FDS), timeout_ms) waits until a descriptor is ready; returns how many have revents set, 0 on timeout. timeout 0 = just look, -1 = no limit, otherwise at most one hour. Regular files are always ready. */
     CALDERA_SYS_OPENPTY = 36,     /* (int32 fds[2]*) a pseudo-terminal pair: fds[0] is the master (the terminal emulator / remote side), fds[1] the slave (stdin/stdout of the program). Slave input has the console line discipline; Ctrl-C (0x03) written to the master interrupts the slave's foreground process. */
     CALDERA_SYS_SETFG = 37,       /* (slave_fd, pid) the process Ctrl-C on that terminal ends: a child of the caller, or 0 for none. */
     CALDERA_SYS_BOOTSLOT = 38,    /* (op, arg1, arg2) A/B kernel slots on the EFI System Partition; needs CALDERA_CAP_BOOT. op 0 STATUS (arg1: caldera_bootslot_status*), op 1 STAGE (arg1: path of a kernel file, arg2: trial boots 1-9): copy it into the inactive slot and put that slot on trial, op 2 CONFIRM: if this boot is a trial boot, make this kernel the active one. Returns 0/1 or a CALDERA_E_* error (E_NOSYS: no ESP access). */
@@ -92,13 +92,19 @@ typedef struct { int32_t fd; int16_t events, revents; } caldera_pollfd;   /* a n
 #define CALDERA_CAP_BOOT 8u       /* process flag: may stage and confirm kernels (BOOTSLOT) */
 #define CALDERA_CAP_TIME 16u      /* process flag: may set the wall clock */
 #define CALDERA_CAP_GUI 32u       /* process flag: may open windows on the desktop */
+#define CALDERA_CAP_SHELL 64u     /* process flag: may be the desktop's top bar or dock (window roles BAR and DOCK) */
 #define CALDERA_WIN_CREATE 0u
 #define CALDERA_WIN_PRESENT 1u
 #define CALDERA_WIN_EVENT 2u
 #define CALDERA_WIN_CLOSE 3u
 #define CALDERA_WIN_MAP 5u         /* (id): map the window's picture into the program's address space and return its address: 32-bit 0xRRGGBB pixels, width*height of them, row after row with no padding; drawing there needs no PRESENT copy (PRESENT with a null pointer just says "redraw"). A RESIZE or closing the window unmaps it. */
 #define CALDERA_WIN_RESIZE 4u      /* (id, width, height): a new picture size (after a CALDERA_WINEV_RESIZE event, or for the program's own reasons) */
-enum { CALDERA_WINEV_MOVE = 1, CALDERA_WINEV_DOWN = 2, CALDERA_WINEV_UP = 3, CALDERA_WINEV_KEY = 4, CALDERA_WINEV_RESIZE = 5 };
+#define CALDERA_WIN_ROLE 6u        /* (id, role, pos): the window's job on the desktop. role: CALDERA_WINROLE_*. pos = (x & 0xFFFF) | y << 16, signed 16-bit halves, used by POPUP only (screen coordinates of its top-left corner). BAR and DOCK need CALDERA_CAP_SHELL (E_PERM otherwise) and are refused (E_EXIST) while another window holds the role; NORMAL gives the window back to the user. */
+enum { CALDERA_WINROLE_NORMAL = 0, CALDERA_WINROLE_BAR = 1, CALDERA_WINROLE_DOCK = 2, CALDERA_WINROLE_POPUP = 3, CALDERA_WINROLE_MODAL = 4 };
+/* Events (CALDERA_WIN_EVENT fills caldera_win_event: kind, x, y relative to the window picture, button_or_key, mods). DOWN/UP: button in button_or_key. KEY: the key (input_core.h codes: ASCII or INPUT_KEY_*).
+ * SCROLL: the window under the pointer; button_or_key = steps (+ away from the user). FOCUS: button_or_key 1 = gained, 0 = lost. CLOSE: the user asked to close the window (close box; or a popup was dismissed by a click
+ * elsewhere): the program should exit or close it. A close box clicked again while a request is pending closes the window by force, so a stuck program can always be dismissed. */
+enum { CALDERA_WINEV_MOVE = 1, CALDERA_WINEV_DOWN = 2, CALDERA_WINEV_UP = 3, CALDERA_WINEV_KEY = 4, CALDERA_WINEV_RESIZE = 5, CALDERA_WINEV_SCROLL = 6, CALDERA_WINEV_FOCUS = 7, CALDERA_WINEV_CLOSE = 8 };
 typedef struct { uint32_t kind; int32_t x, y, button_or_key; uint32_t mods; } caldera_win_event;   /* x, y relative to the window's picture; key: ASCII or the INPUT_KEY_* codes */
 #define CALDERA_CLOCK_GET 0u
 #define CALDERA_CLOCK_SET 1u
@@ -146,7 +152,7 @@ typedef struct { uint32_t ip, port; } caldera_sockaddr;
 #define CALDERA_SEEK_SET 0
 #define CALDERA_SEEK_CUR 1
 #define CALDERA_SEEK_END 2
-#define CALDERA_MAX_FDS 16u
+#define CALDERA_MAX_FDS 32u
 #define CALDERA_MAX_ARGS 16u
 #define CALDERA_ARGS_BYTES 1024u
 /* mtime / ctime: seconds since 1970 (UTC; the volume keeps no zone), 2-second resolution, 0 when the object has none (pipes, the console, the root). */
@@ -164,6 +170,7 @@ typedef struct {
     uint64_t uptime_ms, mem_total, mem_free;    /* bytes of managed RAM */
     uint32_t procs_max, procs_used, windows_max, fds_max;
     uint32_t cpus, reserved;
+    uint32_t screen_w, screen_h;                /* the desktop's size in pixels (0 without a desktop) */
 } caldera_sysinfo;
 #define CALDERA_PROC_NAME 24u
 typedef struct { uint32_t pid, ppid, state, caps; uint64_t mem_bytes; char name[CALDERA_PROC_NAME]; } caldera_procinfo;   /* state: 1 running, 2 exited, 3 faulted, 4 killed (not yet reaped) */

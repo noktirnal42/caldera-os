@@ -33,6 +33,7 @@ static UINT64 stat_frames, stat_events;
 /* ---- the desktop session: the system disk stays mounted so user programs can be started and open windows ---- */
 static winsrv gui_srv; static int gui_active; static caldera_pmm *gui_pmm;
 winsrv *caldera_gui_winsrv(void) { return gui_active ? &gui_srv : 0; }
+void caldera_gui_screen(UINT32 *w, UINT32 *h) { *w = gui_active ? (UINT32)comp.w : 0; *h = gui_active ? (UINT32)comp.h : 0; }
 static void *gui_alloc(uint64_t bytes) { UINT64 pages = (bytes + 4095) / 4096; return (void *)(UINTN)caldera_pmm_alloc_contiguous(gui_pmm, pages); }
 static void gui_free(void *p, uint64_t bytes) { caldera_pmm_free_range(gui_pmm, (UINT64)(UINTN)p, (bytes + 4095) / 4096); }
 static void gui_unmap(const win_client *c) {
@@ -71,7 +72,7 @@ static void usb_emit(void *c, unsigned d, unsigned t, unsigned code, int v) { (v
 /* USB mass storage: mount the stick's FAT file system, report what is on it, and prove writing works by adding a file (tools/test-usb-storage.sh checks the image afterwards). */
 static int usb_rd(void *c, UINT64 s, UINT32 n, void *b) { (void)c; return caldera_usb_msc_read(s, n, b); }
 static int usb_wr(void *c, UINT64 s, UINT32 n, const void *b) { (void)c; return caldera_usb_msc_write(s, n, b); }
-static void usb_storage_report(void) {
+static void usb_storage_report(caldera_pmm *pmm) {
     static caldera_blockdev disk; static caldera_fat fs; static char text[64];
     disk = (caldera_blockdev){ 0, usb_rd, usb_wr, caldera_usb_msc_sectors() };
     char num[24]; unsigned i = 0; put_num(num, &i, disk.sectors); num[i] = 0; log_line("USB storage: sectors ", num);
@@ -85,8 +86,10 @@ static void usb_storage_report(void) {
           UINT8 dg[32]; caldera_sha256_final(&sc, dg); char hx[65]; caldera_sha256_hex(dg, hx);
           log_line(ok ? "USB storage: /BIG.BIN sha256 " : "USB storage: reading /BIG.BIN failed ", hx);
       } }
-    { static UINT8 big[70000]; for (UINT32 k = 0; k < sizeof big; ++k) big[k] = (UINT8)(k * 13 + (k >> 8) * 7 + 5);
-      log_line(caldera_fat_write_file(&fs, "/OUT.BIN", big, sizeof big) == FAT_OK ? "USB storage: wrote /OUT.BIN (70000 bytes)" : "USB storage: writing /OUT.BIN failed", ""); }
+    { UINT8 *big = (UINT8 *)(UINTN)caldera_pmm_alloc_contiguous(pmm, 18);                              /* 70000 bytes from the page allocator (a static buffer would cost the kernel image 70 KB of its 1 MiB) */
+      if (big) { for (UINT32 k = 0; k < 70000; ++k) big[k] = (UINT8)(k * 13 + (k >> 8) * 7 + 5);
+        log_line(caldera_fat_write_file(&fs, "/OUT.BIN", big, 70000) == FAT_OK ? "USB storage: wrote /OUT.BIN (70000 bytes)" : "USB storage: writing /OUT.BIN failed", ""); caldera_pmm_free_range(pmm, (UINT64)(UINTN)big, 18); }
+      else log_line("USB storage: no memory for /OUT.BIN", ""); }
     static const char msg[] = "written by the Caldera kernel through USB mass storage\n";
     log_line(caldera_fat_write_file(&fs, "/CALDERA.TXT", msg, sizeof msg - 1) == FAT_OK ? "USB storage: wrote /CALDERA.TXT" : "USB storage: writing /CALDERA.TXT failed", "");
 }
@@ -168,7 +171,7 @@ int caldera_compositor_run(caldera_pmm *pmm, const CALDERA_HANDOFF *h, void (*lo
         ++ndevs;
     }
     usb_base = ndevs; nusb = (unsigned)caldera_usb_init(pmm, usb_log);
-    if (caldera_usb_msc_present()) usb_storage_report();
+    if (caldera_usb_msc_present()) usb_storage_report(pmm);
     if (!ndevs && !nusb && !caldera_usb_controller()) return 0;
     UINT64 pages = (words * 4 + 4095) / 4096;
     UINT64 bgmem = caldera_pmm_alloc_contiguous(pmm, pages), backmem = caldera_pmm_alloc_contiguous(pmm, pages);
@@ -196,6 +199,10 @@ int caldera_compositor_run(caldera_pmm *pmm, const CALDERA_HANDOFF *h, void (*lo
         if (caldera_fat_stat(&sess_fs, "/ETC/GUI.ON", &gi) == FAT_OK) {
             INT64 gp = caldera_exec("/BIN/GDEMO.ELF", 0, CALDERA_CAP_GUI | CALDERA_CAP_DEBUG);
             log_line(gp > 0 ? "started /BIN/GDEMO.ELF" : "could not start /BIN/GDEMO.ELF", "");
+        }
+        if (caldera_fat_stat(&sess_fs, "/ETC/SHELL.ON", &gi) == FAT_OK) {                        /* a program that is the desktop's top bar (the window role BAR) */
+            INT64 gp = caldera_exec("/BIN/GBAR.ELF", 0, CALDERA_CAP_GUI | CALDERA_CAP_SHELL | CALDERA_CAP_DEBUG);
+            log_line(gp > 0 ? "started /BIN/GBAR.ELF" : "could not start /BIN/GBAR.ELF", "");
         }
     }
     if (!caldera_sched_start(100, 1)) { log_line("could not start the frame task", ""); return 0; }

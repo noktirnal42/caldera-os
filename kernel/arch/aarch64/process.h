@@ -13,7 +13,7 @@
  * routing, blocking) lives in process_kernel.c and is injected through caldera_sys_ops. */
 typedef enum { PROC_FREE = 0, PROC_READY, PROC_EXITED, PROC_FAULTED, PROC_KILLED } caldera_proc_state;
 typedef struct { caldera_channel *channel; UINT32 rights; } caldera_handle;
-#define CALDERA_PROC_BLOCKS 16
+#define CALDERA_PROC_BLOCKS 64
 typedef struct { UINT64 base, pages; } caldera_proc_block;
 
 typedef struct caldera_process {

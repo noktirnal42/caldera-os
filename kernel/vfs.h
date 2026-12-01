@@ -9,10 +9,10 @@
  * through caldera_vfs_ops, and pipes. Nothing here sleeps: an operation that would block returns CALDERA_E_AGAIN with a wait
  * key, the caller sleeps on the key and retries, and the VFS calls the waker whenever pipe state changes. Not thread-safe:
  * the caller serialises (the kernel runs system calls with IRQs masked). */
-#define CALDERA_VFS_OBJECTS 64u
-#define CALDERA_VFS_PIPES 8u
+#define CALDERA_VFS_OBJECTS 192u
+#define CALDERA_VFS_PIPES 12u
 #define CALDERA_VFS_PIPE_BYTES 4096u
-#define CALDERA_VFS_PTYS 2u
+#define CALDERA_VFS_PTYS 4u
 #define CALDERA_VFS_PTY_OUT 1024u
 
 typedef struct {

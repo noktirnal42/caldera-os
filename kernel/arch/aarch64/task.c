@@ -6,7 +6,7 @@
 #include "mmu.h"
 #include "../../lock.h"
 
-#define MAX_TASKS 12
+#define MAX_TASKS 20
 typedef struct { UINT64 x19_to_x30[12]; UINT64 sp; } context;
 _Static_assert(__builtin_offsetof(context, sp) == 96, "context assembly layout");
 typedef struct { context registers; caldera_task_entry entry; void *argument; void *process; UINT64 ttbr0; } task;

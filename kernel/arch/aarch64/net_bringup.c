@@ -17,7 +17,8 @@ static void mmio_write(void *ctx, UINT32 off, UINT32 v) { *(volatile UINT32 *)((
 static const caldera_virtio_ops OPS = { mmio_read, mmio_write };
 
 static caldera_vnet vn;
-static caldera_net net;
+extern caldera_net *caldera_netsvc_storage(void);
+#define net (*caldera_netsvc_storage())          /* shares the network service's state (see netsvc.c): they never run together */
 static UINT64 freq;
 
 static UINT64 now_ms(void) { return caldera_counter_read() / (freq / 1000); }

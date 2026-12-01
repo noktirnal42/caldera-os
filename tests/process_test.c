@@ -208,7 +208,7 @@ static void test_shared(void) {
     caldera_process *p = make_proc(CALDERA_CAP_DEBUG); UINT64 pa, at; static UINT8 shared[3 * 4096] __attribute__((aligned(4096)));
     UINT64 spa = (UINT64)(UINTN)shared;
     assert(!caldera_process_map_shared(p, 0x400000, spa, 2) && !caldera_process_map_shared(p, 0x0FFF000, spa, 2) && !caldera_process_map_shared(p, 0x1000800, spa, 2) && !caldera_process_map_shared(p, 0x1000000, spa + 8, 2) &&
-           !caldera_process_map_shared(p, 0x1000000, spa, 0) && !caldera_process_map_shared(p, 0x1000000, spa, 513) && !caldera_process_map_shared(p, 0x3FFFF000, spa, 2) && !caldera_process_map_shared(0, 0x1000000, spa, 1));      /* the image window, unaligned, empty, too big, past 1 GiB */
+           !caldera_process_map_shared(p, 0x1000000, spa, 0) && !caldera_process_map_shared(p, 0x1000000, spa, 4097) && !caldera_process_map_shared(p, 0x3FFFF000, spa, 2) && !caldera_process_map_shared(0, 0x1000000, spa, 1));      /* the image window, unaligned, empty, too big, past 1 GiB */
     assert(caldera_process_map_shared(p, 0x1000000, spa, 3) && caldera_pt_translate(&p->pt, 0x1001234, &pa, &at) && pa == spa + 0x1234 && (at & CALDERA_PT_AP_EL0) && !(at & CALDERA_PT_AP_RO) && (at & CALDERA_PT_UXN));
     UINT8 v[16]; for (int i = 0; i < 16; ++i) v[i] = (UINT8)(0x30 + i);
     assert(caldera_process_copy_out(p, 0x1000ff8, v, 16) && !memcmp(shared + 0xff8, v, 16));                                             /* the process writes, the kernel's buffer changes */

@@ -82,5 +82,5 @@ if [[ -f "$FS_DISK" ]] && command -v mcopy >/dev/null; then
   python3 -I tools/make-zoneinfo.py "$ZTMP/zoneinfo" > /dev/null && mcopy -i "$FS_DISK@@$OFFSET" -s -m -o "$ZTMP/zoneinfo" ::/ETC/
   print "UTC" > "$ZTMP/tz"; mcopy -i "$FS_DISK@@$OFFSET" -D s "$ZTMP/tz" ::/ETC/TZ 2>/dev/null || true
   rm -rf "$ZTMP"
-  for prog in init hello evil spin echo cat ls wc mkdir rm cp grep head pwd tail sort uniq touch mv tee find tr cut seq basename dirname sed sleep uptime diff nc host fetch httpd update random tether tetherd date ntp tz gdemo ping6 ps sysinfo sh; do mcopy -i "$FS_DISK@@$OFFSET" -o "$OUT/user/$prog.elf" "::/BIN/${(U)prog}.ELF"; done
+  for prog in init hello evil spin echo cat ls wc mkdir rm cp grep head pwd tail sort uniq touch mv tee find tr cut seq basename dirname sed sleep uptime diff nc host fetch httpd update random tether tetherd date ntp tz gdemo gbar ping6 ps sysinfo sh; do mcopy -i "$FS_DISK@@$OFFSET" -o "$OUT/user/$prog.elf" "::/BIN/${(U)prog}.ELF"; done
 fi

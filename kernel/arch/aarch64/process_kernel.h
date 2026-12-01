@@ -11,6 +11,7 @@ void caldera_user_init(void);
 /* Create the process's task; it starts at its entry point when the scheduler dispatches it. */
 int caldera_process_spawn(caldera_process *p);
 #include "../../gfx/winsrv.h"
+void caldera_gui_screen(UINT32 *w, UINT32 *h);                 /* the desktop's size (0 0 when no desktop is running) */
 winsrv *caldera_gui_winsrv(void);                   /* the desktop session's window table (0 when no desktop is running); defined in compositor_task.c */
 /* Terminate a process from outside: stops its task and marks it KILLED. */
 int caldera_process_kill(caldera_process *p);
@@ -21,7 +22,7 @@ struct caldera_fat;
 void caldera_exec_set_volume(struct caldera_fat *fs, caldera_pmm *pmm);
 /* Load the ELF executable at `path` on that volume, start it, and return its pid (or a CALDERA_E_* error). `parent` is 0 for
  * the kernel itself. The process lives in a fixed table of CALDERA_PROCESS_TABLE slots. */
-#define CALDERA_PROCESS_TABLE 8
+#define CALDERA_PROCESS_TABLE 16
 INT64 caldera_exec(const char *path, UINT64 arg, UINT32 caps);      /* x0 = arg, no arguments, standard descriptors on the console */
 /* Like caldera_exec with an argument vector: `args` holds `argc` NUL-terminated strings back to back. */
 INT64 caldera_exec_args(const char *path, UINT32 argc, const char *args, UINT32 args_len, UINT32 caps);

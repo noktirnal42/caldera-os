@@ -156,6 +156,10 @@ void caldera_desktop_windows(const caldera_surface *s, const wm_t *wm, const cal
     for (int p = 0; p < wm->count; ++p) {                                                  /* bottom to top */
         const wm_window *ww = &wm->win[wm->order[p]];
         int is_v = ww->title[0] == 'V', is_f = ww->title[0] == 'F', foc = ww->id == wm->focus;
+        if (ww->role == WM_ROLE_BAR || ww->role == WM_ROLE_DOCK || ww->role == WM_ROLE_POPUP) {               /* chromeless: the program's picture is the whole window */
+            if (c && c->client_draw) c->client_draw(c->client_ctx, ww->id, s, ww->x, ww->y, ww->w, ww->h);
+            continue;
+        }
         window(s, ww->x, ww->y, ww->w, ww->h, ww->title, is_v ? ICON_VAULT : is_f ? ICON_FIELD : ICON_CLIMATE, g.sc, foc);
         if (c && c->client_draw && c->client_draw(c->client_ctx, ww->id, s, ww->x + 1, ww->y + g.tb + 1, ww->w - 2, ww->h - g.tb - 2)) continue;
         if (is_v) draw_vault(s, ww->x, ww->y, ww->w, ww->h, g.sc, g.lh, g.tb);
@@ -168,7 +172,8 @@ void caldera_desktop_chrome(const caldera_surface *s, const caldera_desktop_cont
     if (!s || !s->px || s->width < 480 || s->height < 320) return;
     int w = (int)s->width, h = (int)s->height;
     geom_t g = geometry(w, h); int sc = g.sc, bar = g.bar;
-    /* top bar */
+    /* top bar (a program with the BAR role replaces it) */
+    if (!(c && c->has_bar)) {
     caldera_gfx_blend(s, 0, 0, w, bar, 0x0A0B0Cu, 225);
     caldera_gfx_hline(s, 0, bar, w, 0x2C2420u);
     { int r = 6 * sc + 2, cx = 18 * sc, cy = bar / 2;
@@ -196,9 +201,10 @@ void caldera_desktop_chrome(const caldera_surface *s, const caldera_desktop_cont
         caldera_gfx_ring(s, sx + 4 * sc, sy, 3 * sc, 3 * sc + sc, 135, 225, CAL_ASH);
     }
     if (c && c->status) { int tw = caldera_gfx_text_width(c->status, (unsigned)sc, 1); caldera_gfx_text(s, w - tw - 14 * sc, (bar - 7 * sc) / 2, c->status, (unsigned)sc, 1, CAL_ASH); }
+    }
 
-    /* command dock */
-    { dock_t d = dock_geometry(w, h, sc); int tile = d.tile, dx = d.dx, dy = d.dy, dw = d.dw, dh = d.dh;
+    /* command dock (a program with the DOCK role replaces it) */
+    if (!(c && c->has_dock)) { dock_t d = dock_geometry(w, h, sc); int tile = d.tile, dx = d.dx, dy = d.dy, dw = d.dw, dh = d.dh;
       caldera_gfx_blend(s, dx, dy, dw, dh, 0x0A0B0Cu, 230); caldera_gfx_rect(s, dx, dy, dw, dh, 1, SEAM);
       caldera_gfx_text(s, dx + 10 * sc, dy + (dh - 7 * sc) / 2, "COMMAND", (unsigned)sc, 2 * sc, CAL_ASH);
       int tx = d.tx0; caldera_gfx_vline(s, tx - 7 * sc, dy + dh / 5, dh * 3 / 5, SEAM);

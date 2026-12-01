@@ -105,7 +105,7 @@ int main(void) {
       wm_move_to(&d.wm, 2, 300, 200); wm_resize_to(&d.wm, 2, 300, 200);
       const wm_window *w = wm_get(&d.wm, 2); int bx = w->x, by = w->y, bw = w->w, bh = w->h;
       caldera_surface s = surf(); caldera_gfx_fill(&s, 0, 0, W, H, 0x808080u);
-      caldera_desktop_content none = { "x", 0, 0, 0, 0, 0, 0 }; caldera_desktop_windows(&s, &d.wm, &none);
+      caldera_desktop_content none = { "x", 0, 0, 0, 0, 0, 0, 0, 0 }; caldera_desktop_windows(&s, &d.wm, &none);
       uint32_t px1; caldera_surface one = { &px1, 1, 1, 1, 0 };
       for (int yy = by - 20; yy < by + bh + 30; ++yy) { for (int xx = bx - 20; xx < bx + bw + 20; ++xx) {
           if (xx >= bx && xx < bx + bw && yy >= by && yy < by + bh) continue;                          /* the body itself is drawn over the shadow */
@@ -131,7 +131,8 @@ int main(void) {
       assert(d.ncl == 1 && !strcmp(wm_get(&d.wm, d.cl[0].wm_id)->title, "CLIENT") && d.wm.focus == d.cl[0].wm_id);
       const wm_window *w = wm_get(&d.wm, d.cl[0].wm_id); int bx = w->x + 1, by = w->y + d.wm.title_h + 1;
       input_event ev = { INPUT_EV_POINTER_DOWN, bx + 30, by + 20, 0, 0, 0, 0 }; unsigned f = caldera_comp_handle(&d, &ev); assert((f & COMP_NOTE) && d.capture == cid);
-      win_event o; assert(winsrv_pop_event(&srv, cid, 42, &o) == 1 && o.kind == WIN_EV_POINTER_DOWN && o.x == 30 && o.y == 20 && o.button_or_key == 0);
+      win_event o; assert(winsrv_pop_event(&srv, cid, 42, &o) == 1 && o.kind == WIN_EV_FOCUS && o.button_or_key == 1);      /* told at once that it has the focus */
+      assert(winsrv_pop_event(&srv, cid, 42, &o) == 1 && o.kind == WIN_EV_POINTER_DOWN && o.x == 30 && o.y == 20 && o.button_or_key == 0);
       ev.kind = INPUT_EV_POINTER_MOVE; ev.x = bx + 500; ev.y = by - 50; caldera_comp_handle(&d, &ev); assert(winsrv_pop_event(&srv, cid, 42, &o) == 1 && o.kind == WIN_EV_POINTER_MOVE && o.x == 500 && o.y == -50);   /* the drag stays with the client even outside it */
       ev.kind = INPUT_EV_POINTER_UP; caldera_comp_handle(&d, &ev); assert(winsrv_pop_event(&srv, cid, 42, &o) == 1 && o.kind == WIN_EV_POINTER_UP && !d.capture);
       { input_event k = { INPUT_EV_KEY, 0, 0, 0, 0, 'q', INPUT_MOD_SHIFT }; assert(caldera_comp_handle(&d, &k) == 0); assert(winsrv_pop_event(&srv, cid, 42, &o) == 1 && o.kind == WIN_EV_KEY && o.button_or_key == 'q' && o.mods == INPUT_MOD_SHIFT); }
@@ -148,9 +149,100 @@ int main(void) {
       { input_event t = { INPUT_EV_POINTER_DOWN, bx + 20, by - 8, 0, 0, 0, 0 }; caldera_comp_handle(&d, &t); assert(winsrv_pop_event(&srv, cid, 42, &o) == 0 && !d.capture); t.kind = INPUT_EV_POINTER_UP; caldera_comp_handle(&d, &t); }
       /* closing from the title bar closes it in the server too; a client closing its own window removes it from the screen */
       { const wm_window *w2 = wm_get(&d.wm, d.cl[0].wm_id); input_event cx = { INPUT_EV_POINTER_DOWN, w2->x + w2->w - 12, w2->y + 6, 0, 0, 0, 0 }; wm_zone z; assert(wm_hit(&d.wm, cx.x, cx.y, &z) == w2->id && z == WM_ZONE_CLOSE);
-        caldera_comp_handle(&d, &cx); assert(caldera_comp_sync_clients(&d) == 1 && !winsrv_get(&srv, cid, WIN_ANY_OWNER) && d.wm.count == 3 && d.ncl == 0 && winsrv_pop_event(&srv, cid, 42, &o) == -1); }
+        caldera_comp_handle(&d, &cx);                                                                           /* the first click on the close box is only a request ... */
+        assert(caldera_comp_sync_clients(&d) == 0 && winsrv_get(&srv, cid, WIN_ANY_OWNER) && d.wm.count == 4 && winsrv_pop_event(&srv, cid, 42, &o) == 1 && o.kind == WIN_EV_CLOSE);
+        caldera_comp_handle(&d, &cx);                                                                           /* ... a second one while it is pending closes the window by force */
+        assert(caldera_comp_sync_clients(&d) == 1 && !winsrv_get(&srv, cid, WIN_ANY_OWNER) && d.wm.count == 3 && d.ncl == 0 && winsrv_pop_event(&srv, cid, 42, &o) == -1); }
       uint32_t c2 = winsrv_create(&srv, 43, 100, 100, "TWO"); caldera_comp_sync_clients(&d); assert(d.wm.count == 4); winsrv_close(&srv, c2, 43); assert(caldera_comp_sync_clients(&d) == 1 && d.wm.count == 3);
       uint32_t c3 = winsrv_create(&srv, 44, 100, 100, "THREE"); caldera_comp_sync_clients(&d); assert(winsrv_close_owner(&srv, 44) == 1 && caldera_comp_sync_clients(&d) == 1 && d.wm.count == 3); (void)c3;       /* its process died */
+      for (uint32_t ow = 1; ow < 100; ++ow) winsrv_close_owner(&srv, ow); assert(cal_live == 0); }
+    /* ---- scroll, focus, close requests and window roles ---- */
+    { static winsrv srv; winsrv_init(&srv, cal_alloc, cal_free); caldera_comp d; caldera_comp_init(&d, W, H); caldera_comp_set_winsrv(&d, &srv);
+      win_event o;
+      uint32_t a = winsrv_create(&srv, 50, 200, 120, "ALPHA"), b = winsrv_create(&srv, 51, 200, 120, "BETA"); caldera_comp_sync_clients(&d);
+      assert(winsrv_pop_event(&srv, a, 50, &o) == 0);                                                  /* both appeared in one frame: only the one that ended up with the focus hears about it */
+      assert(winsrv_pop_event(&srv, b, 51, &o) == 1 && o.kind == WIN_EV_FOCUS && o.button_or_key == 1 && winsrv_pop_event(&srv, b, 51, &o) == 0);
+      const wm_window *wa = wm_get(&d.wm, d.cl[0].wm_id), *wb = wm_get(&d.wm, d.cl[1].wm_id);
+      /* a click on the other window moves the focus and says so to both; Alt-Tab does the same */
+      { input_event e = { INPUT_EV_POINTER_DOWN, wa->x + 30, wa->y + d.wm.title_h + 30, 0, 0, 0, 0 }; if (wm_hit(&d.wm, e.x, e.y, 0) != wa->id) { e.x = wa->x + 5; e.y = wa->y + d.wm.title_h + 5; }
+        caldera_comp_handle(&d, &e); e.kind = INPUT_EV_POINTER_UP; caldera_comp_handle(&d, &e);
+        assert(d.wm.focus == wa->id); assert(winsrv_pop_event(&srv, b, 51, &o) == 1 && o.kind == WIN_EV_FOCUS && o.button_or_key == 0);
+        assert(winsrv_pop_event(&srv, a, 50, &o) == 1 && o.kind == WIN_EV_POINTER_DOWN); assert(winsrv_pop_event(&srv, a, 50, &o) == 1 && o.kind == WIN_EV_FOCUS && o.button_or_key == 1);
+        while (winsrv_pop_event(&srv, a, 50, &o) == 1) {} }
+      { input_event k = { INPUT_EV_KEY, 0, 0, 0, 0, '\t', INPUT_MOD_ALT }; caldera_comp_handle(&d, &k); assert(d.wm.focus != wa->id && d.wm.focus != wb->id && winsrv_pop_event(&srv, a, 50, &o) == 1 && o.kind == WIN_EV_FOCUS && o.button_or_key == 0 && winsrv_pop_event(&srv, b, 51, &o) == 0); }   /* Alt-Tab went to a built-in window */
+      /* the wheel goes to the window under the pointer, not the focused one, in body coordinates; over a title bar or the desktop nobody gets it */
+      { while (winsrv_pop_event(&srv, a, 50, &o) == 1) {} while (winsrv_pop_event(&srv, b, 51, &o) == 1) {}
+        wm_raise(&d.wm, wa->id); caldera_comp_sync_clients(&d); while (winsrv_pop_event(&srv, a, 50, &o) == 1) {} while (winsrv_pop_event(&srv, b, 51, &o) == 1) {}              /* ALPHA in front, so its whole body can be pointed at */
+        wm_zone z; int px = -1, py = -1; for (int yy = wa->y + d.wm.title_h + 2; yy < wa->y + wa->h - 20 && px < 0; yy += 3) for (int xx = wa->x + 3; xx < wa->x + wa->w - 20; xx += 3) if (wm_hit(&d.wm, xx, yy, &z) == wa->id && z == WM_ZONE_BODY) { px = xx; py = yy; break; }
+        assert(px >= 0);                       /* a spot of ALPHA that BETA does not cover */
+        { input_event s = { INPUT_EV_SCROLL, px, py, 0, -3, 0, INPUT_MOD_CTRL }; assert(caldera_comp_handle(&d, &s) == 0);
+          assert(winsrv_pop_event(&srv, a, 50, &o) == 1 && o.kind == WIN_EV_SCROLL && o.button_or_key == -3 && o.x == px - (wa->x + 1) && o.y == py - (wa->y + d.wm.title_h + 1) && o.mods == INPUT_MOD_CTRL && winsrv_pop_event(&srv, b, 51, &o) == 0); }
+        input_event st = { INPUT_EV_SCROLL, wa->x + 40, wa->y + 3, 0, 1, 0, 0 }; caldera_comp_handle(&d, &st); assert(winsrv_pop_event(&srv, a, 50, &o) == 0);        /* title bar */
+        { int rx = wa->x + wa->w - 6, ry = wa->y + wa->h - 6; if (wm_hit(&d.wm, rx, ry, &z) == wa->id && z == WM_ZONE_RESIZE) { input_event sr = { INPUT_EV_SCROLL, rx, ry, 0, 2, 0, 0 }; caldera_comp_handle(&d, &sr); assert(winsrv_pop_event(&srv, a, 50, &o) == 1 && o.kind == WIN_EV_SCROLL && o.button_or_key == 2); } }   /* the resize corner is still body for the wheel */
+        input_event sd = { INPUT_EV_SCROLL, 2, H - 2, 0, 1, 0, 0 }; caldera_comp_handle(&d, &sd); assert(winsrv_pop_event(&srv, a, 50, &o) == 0 && winsrv_pop_event(&srv, b, 51, &o) == 0); }
+      /* a window that goes away passes the focus on and tells the new owner */
+      { wm_raise(&d.wm, wb->id); caldera_comp_sync_clients(&d); assert(winsrv_pop_event(&srv, b, 51, &o) == 1 && o.kind == WIN_EV_FOCUS && o.button_or_key == 1);
+        wm_raise(&d.wm, wa->id); caldera_comp_sync_clients(&d); while (winsrv_pop_event(&srv, a, 50, &o) == 1) {} while (winsrv_pop_event(&srv, b, 51, &o) == 1) {}
+        winsrv_close(&srv, a, 50); caldera_comp_sync_clients(&d); assert(d.cl[0].cid == b && d.wm.focus == d.cl[0].wm_id && winsrv_pop_event(&srv, b, 51, &o) == 1 && o.kind == WIN_EV_FOCUS && o.button_or_key == 1); }      /* the focus passes to the next window, which is told */
+      for (uint32_t ow = 1; ow < 100; ++ow) winsrv_close_owner(&srv, ow); caldera_comp_sync_clients(&d);
+      /* roles: a bar replaces the built-in top bar, a dock the built-in dock (and its clicks), a popup is dismissed by a click elsewhere, a dialog blocks everything else */
+      uint32_t app = winsrv_create(&srv, 60, 300, 200, "APP"), bar = winsrv_create(&srv, 61, W, 30, "BAR"), dock = winsrv_create(&srv, 62, 120, 50, "DOCK");
+      for (int i = 0; i < W * 30; ++i) winsrv_get(&srv, bar, 61)->px[i] = 0x00FF00u;
+      for (int i = 0; i < 120 * 50; ++i) winsrv_get(&srv, dock, 62)->px[i] = 0x0000FFu;
+      caldera_comp_sync_clients(&d);
+      assert(winsrv_set_role(&srv, bar, 61, 1, 0, 0) && winsrv_set_role(&srv, dock, 62, 2, 0, 0) && !winsrv_set_role(&srv, bar, 99, 1, 0, 0) && !winsrv_set_role(&srv, bar, 61, 7, 0, 0) && !winsrv_set_role(&srv, app, 60, -1, 0, 0));
+      caldera_comp_sync_clients(&d);
+      assert(d.wm.top >= 30 && wm_has_role(&d.wm, WM_ROLE_BAR) && wm_has_role(&d.wm, WM_ROLE_DOCK));
+      { win_event re; int resized = 0; for (uint32_t id = bar; id <= dock; ++id) for (uint32_t ow = 61; ow <= 62; ++ow) { while (winsrv_pop_event(&srv, id, ow, &re) == 1) resized |= re.kind == WIN_EV_RESIZE; } assert(!resized); }       /* chromeless pictures are never resized by the window manager */
+      { caldera_surface sf = surf(); caldera_gfx_fill(&sf, 0, 0, W, H, 0x808080u); caldera_comp_render(&d, &sf);
+        assert(region[GUARD + 5 * W + 100] == 0x00FF00u && region[GUARD + 15 * W + W - 3] == 0x00FF00u);                                  /* the program's bar is the top bar */
+        const wm_window *dk = wm_get(&d.wm, wm_has_role(&d.wm, WM_ROLE_DOCK)); assert(region[GUARD + (dk->y + 10) * W + dk->x + 10] == 0x0000FFu);
+        assert(region[GUARD + 40 * W + 3] != 0x00FF00u);
+        assert(region[GUARD + (H - 20) * W + dk->x - 10] == 0x808080u && region[GUARD + (H - 20) * W + dk->x + dk->w + 10] == 0x808080u);          /* the built-in dock is not drawn around it */
+        assert(region[GUARD + (dk->y + 1) * W + dk->x + 1] == 0x0000FFu && region[GUARD + (dk->y + dk->h - 1) * W + dk->x + dk->w - 1] == 0x0000FFu);   /* and the picture fills the whole window, edge to edge */
+        assert(region[GUARD + (dk->y + dk->h / 2) * W + dk->x + dk->w / 2] == 0x0000FFu);                                                                  /* nothing is drawn over it */
+        check_guards(); }
+      /* a click on the program's dock reaches the program in its own coordinates, and the built-in dock tile positions no longer open the built-in windows */
+      { const wm_window *dk = wm_get(&d.wm, wm_has_role(&d.wm, WM_ROLE_DOCK)); int before = d.wm.count; int hx = dk->x + 20, hy = dk->y + 7; for (int yy = dk->y; yy < dk->y + dk->h; ++yy) for (int xx = dk->x; xx < dk->x + dk->w; ++xx) if (caldera_desktop_dock_hit(W, H, xx, yy) >= 0) { hx = xx; hy = yy; yy = H; break; }
+        assert(caldera_desktop_dock_hit(W, H, hx, hy) >= 0);                                                                        /* a spot where the built-in dock has a tile: the program's dock gets the click instead */
+        input_event e = { INPUT_EV_POINTER_DOWN, hx, hy, 0, 0, 0, 0 };
+        caldera_comp_handle(&d, &e); win_event q; int got = 0; while (winsrv_pop_event(&srv, dock, 62, &q) == 1) if (q.kind == WIN_EV_POINTER_DOWN) { assert(q.x == hx - dk->x && q.y == hy - dk->y); got = 1; } assert(got && d.wm.count == before);
+        e.kind = INPUT_EV_POINTER_UP; caldera_comp_handle(&d, &e);
+        int ox = -1, oy = -1; for (int yy = 0; yy < H && ox < 0; ++yy) for (int xx = 0; xx < W; ++xx) if (caldera_desktop_dock_hit(W, H, xx, yy) >= 0 && wm_hit(&d.wm, xx, yy, 0) == 0) { ox = xx; oy = yy; break; }
+        assert(ox >= 0);
+        { int n0 = d.wm.count, f0 = d.wm.focus; d.note[0] = 0; input_event o2 = { INPUT_EV_POINTER_DOWN, ox, oy, 0, 0, 0, 0 }; caldera_comp_handle(&d, &o2); assert(d.wm.count == n0 && !strstr(d.note, "dock tile") && !strstr(d.note, "VAULT") && !strstr(d.note, "FIELD") && !strstr(d.note, "CLIMATE")); (void)f0; o2.kind = INPUT_EV_POINTER_UP; caldera_comp_handle(&d, &o2); } }     /* a built-in tile that the program's dock does not cover is not live either */
+      /* a popup */
+      { uint32_t pop = winsrv_create(&srv, 63, 120, 80, "MENU"); caldera_comp_sync_clients(&d); assert(winsrv_set_role(&srv, pop, 63, 3, 400, 300)); caldera_comp_sync_clients(&d);
+        const wm_window *pw = wm_get(&d.wm, wm_has_role(&d.wm, WM_ROLE_POPUP)); assert(pw && pw->x == 400 && pw->y == 300 && pw->w == 120 && pw->h == 80);
+        win_event q; while (winsrv_pop_event(&srv, pop, 63, &q) == 1) {}
+        input_event e = { INPUT_EV_POINTER_DOWN, 410, 310, 0, 0, 0, 0 }; caldera_comp_handle(&d, &e); int ok = 0; while (winsrv_pop_event(&srv, pop, 63, &q) == 1) if (q.kind == WIN_EV_POINTER_DOWN) { assert(q.x == 10 && q.y == 10); ok = 1; } assert(ok);   /* no frame: coordinates start at its corner */
+        e.kind = INPUT_EV_POINTER_UP; caldera_comp_handle(&d, &e); while (winsrv_pop_event(&srv, pop, 63, &q) == 1) {}
+        e.kind = INPUT_EV_POINTER_DOWN; e.x = 700; e.y = 500;                                                                                         /* a click on empty desktop */
+        caldera_comp_handle(&d, &e); caldera_comp_sync_clients(&d); int closed = 0; while (winsrv_pop_event(&srv, pop, 63, &q) == 1) closed |= q.kind == WIN_EV_CLOSE; assert(closed && d.wm.dismissed == 0);
+        e.kind = INPUT_EV_POINTER_UP; caldera_comp_handle(&d, &e);
+        { const wm_window *aw = wm_get(&d.wm, d.cl[0].wm_id); input_event e2 = { INPUT_EV_POINTER_DOWN, aw->x + 20, aw->y + d.wm.title_h + 20, 0, 0, 0, 0 };    /* a click on another program's body also dismisses it, and is not delivered there */
+          win_event qa; while (winsrv_pop_event(&srv, app, 60, &qa) == 1) {} while (winsrv_pop_event(&srv, pop, 63, &q) == 1) {}
+          caldera_comp_handle(&d, &e2); caldera_comp_sync_clients(&d); int dm = 0; while (winsrv_pop_event(&srv, pop, 63, &q) == 1) dm |= q.kind == WIN_EV_CLOSE;
+          int delivered = 0; while (winsrv_pop_event(&srv, app, 60, &qa) == 1) delivered |= qa.kind == WIN_EV_POINTER_DOWN; assert(dm && !delivered);
+          e2.kind = INPUT_EV_POINTER_UP; caldera_comp_handle(&d, &e2); }
+        winsrv_close(&srv, pop, 63); caldera_comp_sync_clients(&d); }
+      /* a dialog */
+      { uint32_t dlg = winsrv_create(&srv, 64, 260, 140, "ASK"); caldera_comp_sync_clients(&d); assert(winsrv_set_role(&srv, dlg, 64, 4, 0, 0)); caldera_comp_sync_clients(&d);
+        int mid = wm_has_role(&d.wm, WM_ROLE_MODAL); assert(mid && d.wm.focus == mid);
+        win_event qa, qd; while (winsrv_pop_event(&srv, app, 60, &qa) == 1) {} while (winsrv_pop_event(&srv, dlg, 64, &qd) == 1) {}
+        const wm_window *aw = wm_get(&d.wm, d.cl[0].wm_id); input_event e = { INPUT_EV_POINTER_DOWN, aw->x + 20, aw->y + d.wm.title_h + 20, 0, 0, 0, 0 };
+        if (wm_hit(&d.wm, e.x, e.y, 0) == mid) { e.x = 5; e.y = H - 5; }
+        int f0 = d.wm.focus; caldera_comp_handle(&d, &e); assert(d.wm.focus == f0 && !d.capture && winsrv_pop_event(&srv, app, 60, &qa) == 0);                       /* blocked */
+        e.kind = INPUT_EV_POINTER_UP; caldera_comp_handle(&d, &e);
+        const wm_window *dw = wm_get(&d.wm, mid); input_event in = { INPUT_EV_POINTER_DOWN, dw->x + 30, dw->y + d.wm.title_h + 20, 0, 0, 0, 0 };
+        caldera_comp_handle(&d, &in); int got = 0; while (winsrv_pop_event(&srv, dlg, 64, &qd) == 1) got |= qd.kind == WIN_EV_POINTER_DOWN; assert(got);                  /* the dialog itself works */
+        in.kind = INPUT_EV_POINTER_UP; caldera_comp_handle(&d, &in);
+        winsrv_close(&srv, dlg, 64); caldera_comp_sync_clients(&d); assert(!wm_has_role(&d.wm, WM_ROLE_MODAL)); }
+      /* a second bar is refused; the program that asked keeps a normal window; giving the role back restores the built-in bar */
+      { uint32_t bar2 = winsrv_create(&srv, 65, W, 30, "BAR2"); caldera_comp_sync_clients(&d); assert(winsrv_set_role(&srv, bar2, 65, 1, 0, 0)); caldera_comp_sync_clients(&d);
+        assert(winsrv_get(&srv, bar2, 65)->role == 0 && wm_get(&d.wm, d.cl[d.ncl - 1].wm_id)->role == WM_ROLE_NORMAL && wm_has_role(&d.wm, WM_ROLE_BAR) == d.cl[1].wm_id); winsrv_close(&srv, bar2, 65); caldera_comp_sync_clients(&d); }
+      winsrv_close(&srv, bar, 61); caldera_comp_sync_clients(&d); assert(!wm_has_role(&d.wm, WM_ROLE_BAR) && d.wm.top == d.wm.top0);
+      { caldera_surface sf = surf(); caldera_gfx_fill(&sf, 0, 0, W, H, 0x808080u); caldera_comp_render(&d, &sf); assert(region[GUARD + 5 * W + 100] != 0x00FF00u); }
       for (uint32_t ow = 1; ow < 100; ++ow) winsrv_close_owner(&srv, ow); assert(cal_live == 0); }
     /* ---- fuzz: random input never breaks the window manager or the text buffer, and drawing stays inside the surface ---- */
     srand(11); caldera_comp_init(&c, W, H);

@@ -965,7 +965,7 @@ int main(int argc, char **argv) {
       check_eq(sys_poll(cf, 3, 0), 2, "poll: stdout writable, a closed descriptor reported");
       check(cf[0].revents == CALDERA_POLLOUT && cf[1].revents == CALDERA_POLLNVAL && cf[2].revents == 0, "poll: console, invalid and ignored entries");
       check_eq(sys_poll((caldera_pollfd *)0x48000000ULL, 1, 0), CALDERA_E_FAULT, "poll refuses a kernel pointer");
-      check_eq(sys_poll(cf, 17, 0), CALDERA_E_INVAL, "poll refuses too many descriptors");
+      check_eq(sys_poll(cf, CALDERA_MAX_FDS + 1, 0), CALDERA_E_INVAL, "poll refuses too many descriptors");
       if (!fails) printf("init: poll ok\n"); }
 
     /* --- pseudo-terminal: a shell on the slave side, typed input and Ctrl-C through the master --- */
