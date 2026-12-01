@@ -29,6 +29,9 @@ void caldera_net6_init(struct caldera_net *net);                       /* derive
 void caldera_net6_start(struct caldera_net *net, UINT64 now_ms);       /* send a router solicitation (retried by tick) */
 void caldera_net6_input(struct caldera_net *net, const UINT8 *src_mac, const UINT8 *p, UINT32 len);   /* the IPv6 packet after the Ethernet header */
 void caldera_net6_tick(struct caldera_net *net, UINT64 now_ms);
+/* Send an upper-layer payload (e.g. a TCP segment whose checksum was made with the source chosen by caldera_net6_pick_source). 1 if sent or parked for neighbour discovery. */
+void caldera_net6_pick_source(struct caldera_net *net, const UINT8 dst[16], UINT8 src[16]);
+int caldera_net6_send(struct caldera_net *net, const UINT8 dst[16], UINT8 next, const UINT8 *payload, UINT32 len);
 int caldera_net6_ping(struct caldera_net *net, const UINT8 dst[16], UINT16 id, UINT16 seq, UINT32 payload_bytes);
 int caldera_net6_ping_result(struct caldera_net *net, UINT64 *rtt_ms);
 int caldera_udp6_open(struct caldera_net *net, UINT16 port);           /* socket index or -1 */

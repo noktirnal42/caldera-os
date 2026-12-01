@@ -11,7 +11,7 @@ static void hexdump(const UINT8 *p, UINT32 n) { for (UINT32 i = 0; i < n; ++i) f
 int main(int argc, char **argv) {
     assert(argc == 2); FILE *f = fopen(argv[1], "r"); assert(f);
     static caldera_net net; static const UINT8 mac[6] = { 0x52, 0x54, 0x00, 0x12, 0x34, 0x56 }; caldera_net_init(&net, mac, tx, 0);
-    static char line[6000]; UINT64 now = 0; int udp = -1, lineno = 0, rxn = 0, txn = 0;
+    static char line[6000]; UINT64 now = 0; int tconn = -1, lconn = -1, udp = -1, lineno = 0, rxn = 0, txn = 0;
     while (fgets(line, sizeof line, f)) {
         char *t[8]; int nt = 0; ++lineno; for (char *p = strtok(line, " \n"); p && nt < 8; p = strtok(0, " \n")) t[nt++] = p;
         if (!nt) continue;
@@ -33,6 +33,19 @@ int main(int argc, char **argv) {
         else if (!strcmp(t[0], "udprecv")) { UINT8 src[16], want[16], data[1300], wd[100]; UINT16 sp; int n = caldera_udp6_recv(&net, udp, data, sizeof data, src, &sp); unhex(t[1], want, 16); UINT32 wn = t[3] ? unhex(t[3], wd, sizeof wd) : 0;
             if (n != (int)wn || memcmp(src, want, 16) || sp != atoi(t[2]) || (wn && memcmp(data, wd, wn))) { fprintf(stderr, "line %d: datagram mismatch (n=%d)\n", lineno, n); return 1; } }
         else if (!strcmp(t[0], "udpnone")) { UINT8 src[16], data[1300]; UINT16 sp; if (caldera_udp6_recv(&net, udp, data, sizeof data, src, &sp) != 0) { fprintf(stderr, "line %d: unexpected datagram\n", lineno); return 1; } }
+        else if (!strcmp(t[0], "tcpconnect")) { UINT8 d[16]; unhex(t[1], d, 16); tconn = caldera_tcp_connect6(&net, d, (UINT16)atoi(t[2])); assert(tconn >= 0); }
+        else if (!strcmp(t[0], "tcplisten")) { lconn = caldera_tcp_listen(&net, (UINT16)atoi(t[1])); assert(lconn >= 0); }
+        else if (!strcmp(t[0], "lstate")) {
+            static const char *names[] = { "CLOSED", "LISTEN", "SYN_SENT", "SYN_RECEIVED", "ESTABLISHED", "FIN_WAIT_1", "FIN_WAIT_2", "CLOSE_WAIT", "CLOSING", "LAST_ACK", "TIME_WAIT" };
+            const char *got = names[caldera_tcp_get_state(&net, lconn)]; if (strcmp(got, t[1])) { fprintf(stderr, "line %d: listener state %s, wanted %s\n", lineno, got, t[1]); return 1; } }
+        else if (!strcmp(t[0], "lread")) { UINT8 d[200], w[200]; UINT32 wn = unhex(t[1], w, sizeof w); int n = caldera_tcp_read(&net, lconn, d, sizeof d); if (n != (int)wn || memcmp(d, w, wn)) { fprintf(stderr, "line %d: listener read %d bytes, wanted %u\n", lineno, n, wn); return 1; } }
+        else if (!strcmp(t[0], "tcpstate")) {
+            static const char *names[] = { "CLOSED", "LISTEN", "SYN_SENT", "SYN_RECEIVED", "ESTABLISHED", "FIN_WAIT_1", "FIN_WAIT_2", "CLOSE_WAIT", "CLOSING", "LAST_ACK", "TIME_WAIT" };
+            const char *got = names[caldera_tcp_get_state(&net, tconn)]; if (strcmp(got, t[1])) { fprintf(stderr, "line %d: tcp state %s, wanted %s\n", lineno, got, t[1]); return 1; } }
+        else if (!strcmp(t[0], "tcpwrite")) { UINT8 d[200]; UINT32 n = unhex(t[1], d, sizeof d); assert(caldera_tcp_write(&net, tconn, d, n) == (int)n); }
+        else if (!strcmp(t[0], "tcpread")) { UINT8 d[200], w[200]; UINT32 wn = unhex(t[1], w, sizeof w); int n = caldera_tcp_read(&net, tconn, d, sizeof d); if (n != (int)wn || memcmp(d, w, wn)) { fprintf(stderr, "line %d: tcp read %d bytes, wanted %u\n", lineno, n, wn); return 1; } }
+        else if (!strcmp(t[0], "tcpnone")) { UINT8 d[200]; if (caldera_tcp_read(&net, tconn, d, sizeof d) != 0) { fprintf(stderr, "line %d: unexpected tcp data\n", lineno); return 1; } }
+        else if (!strcmp(t[0], "tcpclose")) caldera_tcp_close(&net, tconn);
         else if (!strcmp(t[0], "stat")) {
             UINT64 v = !strcmp(t[1], "ra_in") ? net.v6.stats.ra_in : !strcmp(t[1], "ns_in") ? net.v6.stats.ns_in : !strcmp(t[1], "na_in") ? net.v6.stats.na_in : !strcmp(t[1], "bad_checksum") ? net.v6.stats.bad_checksum : net.v6.stats.dropped;
             if (v < strtoull(t[2], 0, 10) || (!strcmp(t[2], "0") && v != 0)) { fprintf(stderr, "line %d: stat %s = %llu, wanted %s\n", lineno, t[1], (unsigned long long)v, t[2]); return 1; } }

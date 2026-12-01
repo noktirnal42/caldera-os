@@ -160,6 +160,23 @@ static int s_connect(int id, UINT32 ip, UINT16 port, const void **key) {
     s->connecting = 0; s->idx = -1;
     return done(s, err == TCP_ERR_TIMEOUT ? CALDERA_E_TIMEDOUT : CALDERA_E_CONNREFUSED);
 }
+static int s_connect6(int id, const UINT8 ip[16], UINT16 port, const void **key) {
+    sock_t *s = get(id);
+    if (!s) return CALDERA_E_BADHANDLE;
+    if (s->kind != CALDERA_SOCK_TCP) return CALDERA_E_INVAL;
+    if (!s->connecting) {
+        if (s->idx >= 0) return CALDERA_E_INVAL;
+        int c = caldera_tcp_connect6(&net, ip, port);
+        if (c < 0) return CALDERA_E_NOSPC;
+        s->idx = c; s->connecting = 1;
+    }
+    caldera_tcp_state st = caldera_tcp_get_state(&net, s->idx);
+    if (st == TCP_ESTABLISHED) return done(s, 0);
+    if (st == TCP_SYN_SENT) { *key = &key_object; return would_block(s); }
+    int err = net.tcp[s->idx].error;
+    s->connecting = 0; s->idx = -1;
+    return done(s, err == TCP_ERR_TIMEOUT ? CALDERA_E_TIMEDOUT : CALDERA_E_CONNREFUSED);
+}
 static int s_sendto(int id, const void *data, UINT32 length, UINT32 ip, UINT16 port) {
     sock_t *s = get(id);
     if (!s) return CALDERA_E_BADHANDLE;
@@ -302,6 +319,6 @@ int caldera_netsvc_sock_ready(void *ctx, int id, UINT32 events) {
 }
 static void v_close(void *ctx, int id) { (void)ctx; close_socket(id); }
 
-static const caldera_net_ops NOPS = { s_socket, s_bind, s_connect, s_sendto, s_recvfrom, s_timeout, s_listen, s_accept, s_sendto6, s_recvfrom6, s_ping6, s_info6 };
+static const caldera_net_ops NOPS = { s_socket, s_bind, s_connect, s_sendto, s_recvfrom, s_timeout, s_listen, s_accept, s_sendto6, s_recvfrom6, s_connect6, s_ping6, s_info6 };
 const caldera_net_ops *caldera_netsvc_ops(void) { return active ? &NOPS : 0; }
 void caldera_netsvc_attach(caldera_vfs *v) { caldera_vfs_set_sockets(v, v_read, v_write, v_close, &key_object); }

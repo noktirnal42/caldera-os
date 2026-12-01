@@ -545,6 +545,20 @@ int main(int argc, char **argv) {
                       check_eq(good, 5, "five IPv6 UDP datagrams are echoed back intact by the host");
                       sys_close((int)fd6);
                   }
+                  { int64_t tfd = sys_socket(CALDERA_SOCK_TCP); check(tfd >= 0, "a TCP socket for IPv6");
+                    if (tfd >= 0) {
+                        sys_socktimeout((int)tfd, 3000); caldera_sockaddr6 ta; for (int i = 0; i < 16; ++i) ta.ip[i] = 0; ta.ip[0] = 0xFE; ta.ip[1] = 0xC0; ta.ip[15] = 2; ta.port = 18651;
+                        int64_t cr = sys_connect6((int)tfd, &ta); check_eq(cr, 0, "TCP over IPv6: the three-way handshake with a Python server on the host (fec0::2)");
+                        if (cr == 0) {
+                            static char big[3000], back[3100]; for (int i = 0; i < 3000; ++i) big[i] = (char)('A' + (i * 7 + (i >> 5)) % 26);
+                            int sent = 0; while (sent < 3000) { int64_t w = sys_write((int)tfd, big + sent, (uint64_t)(3000 - sent)); if (w <= 0) break; sent += (int)w; }
+                            int got = 0; while (got < 3000) { int64_t r = sys_read((int)tfd, back + got, (uint64_t)(3100 - got)); if (r <= 0) break; got += (int)r; }
+                            check(sent == 3000 && got == 3000 && !memcmp(big, back, 3000), "TCP over IPv6: 3000 bytes sent and echoed back intact across several segments");
+                        }
+                        sys_close((int)tfd);
+                    }
+                    int64_t rfd = sys_socket(CALDERA_SOCK_TCP); caldera_sockaddr6 refused; for (int i = 0; i < 16; ++i) refused.ip[i] = 0; refused.ip[0] = 0xFE; refused.ip[1] = 0xC0; refused.ip[15] = 2; refused.port = 18652;
+                    if (rfd >= 0) { sys_socktimeout((int)rfd, 3000); int64_t rr = sys_connect6((int)rfd, &refused); check(rr < 0, "TCP over IPv6 to a port nobody listens on is refused"); sys_close((int)rfd); } }
                   spawn_caps = 0;
                   if (!fails) printf("init: ipv6 ok\n");
               } }

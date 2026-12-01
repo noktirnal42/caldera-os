@@ -40,6 +40,7 @@ enum { TCP_ERR_NONE = 0, TCP_ERR_RESET = 1, TCP_ERR_TIMEOUT = 2 };
 typedef struct {
     caldera_tcp_state state;
     UINT16 local_port, remote_port; UINT32 remote_ip;
+    int v6; UINT8 remote6[16];                                 /* an IPv6 connection: the peer is remote6 (remote_ip is unused) */
     UINT32 snd_una, snd_nxt, rcv_nxt, iss;
     UINT32 peer_window; UINT16 mss;
     UINT8 tx[CALDERA_TCP_BUFFER]; UINT32 tx_len;            /* unacknowledged then unsent bytes; the first (snd_nxt - snd_una) are in flight */
@@ -94,6 +95,8 @@ UINT32 caldera_dns_build_query(UINT8 *out, UINT32 capacity, UINT16 id, const cha
 int caldera_dns_parse_response(const UINT8 *msg, UINT32 length, UINT16 id, UINT32 *ip, UINT32 *rcode);
 
 int caldera_tcp_connect(caldera_net *net, UINT32 dst_ip, UINT16 dst_port);   /* connection index, or -1 */
+int caldera_tcp_connect6(caldera_net *net, const UINT8 dst[16], UINT16 dst_port);   /* the same over IPv6 */
+void caldera_net_tcp6_input(caldera_net *net, const UINT8 src[16], const UINT8 dst[16], const UINT8 *segment, UINT32 length);   /* called by net6.c for next header 6 */
 int caldera_tcp_listen(caldera_net *net, UINT16 port);                         /* a listening slot that becomes the connection */
 int caldera_tcp_write(caldera_net *net, int conn, const void *data, UINT32 length);  /* bytes accepted (may be fewer), -1 if not writable */
 int caldera_tcp_read(caldera_net *net, int conn, void *buf, UINT32 capacity);        /* bytes read, 0 if none yet, -1 if closed with nothing left */

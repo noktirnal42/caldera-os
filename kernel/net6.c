@@ -161,9 +161,12 @@ void caldera_net6_input(caldera_net *net, const UINT8 *src_mac, const UINT8 *p, 
             cp(v->udp[i].src, src, 16); v->udp[i].src_port = r16(m); v->udp[i].length = (UINT16)(plen - 8); cp(v->udp[i].data, m + 8, plen - 8); v->udp[i].ready = 1; ++v->stats.udp_in; nc_put(net, src, src_mac); return;
         }
         ++v->stats.dropped;
-    } else ++v->stats.dropped;                                                                                     /* TCP and extension headers are not handled */
+    } else if (next == 6) caldera_net_tcp6_input(net, src, dst, m, plen);
+    else ++v->stats.dropped;                                                                                     /* extension headers are not handled */
 }
 
+void caldera_net6_pick_source(caldera_net *net, const UINT8 dst[16], UINT8 src[16]) { cp(src, net->v6.have_addr && !is_linklocal(dst) ? net->v6.addr : net->v6.ll, 16); }
+int caldera_net6_send(caldera_net *net, const UINT8 dst[16], UINT8 next, const UINT8 *payload, UINT32 len) { UINT8 src[16]; caldera_net6_pick_source(net, dst, src); return send_ip(net, src, dst, next, payload, len); }
 int caldera_net6_ping(caldera_net *net, const UINT8 dst[16], UINT16 id, UINT16 seq, UINT32 payload) {
     caldera_net6 *v = &net->v6; if (payload > 1000) return 0;
     UINT8 msg[8 + 1000]; msg[0] = ICMP_ECHO; msg[1] = 0; w16(msg + 4, id); w16(msg + 6, seq); for (UINT32 i = 0; i < payload; ++i) msg[8 + i] = (UINT8)i;

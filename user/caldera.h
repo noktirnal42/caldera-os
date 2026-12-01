@@ -68,6 +68,7 @@ static inline int64_t sys_clock_zoneat(caldera_zone_query *q) { return caldera_s
 static inline int64_t sys_window(uint64_t op, uint64_t a1, uint64_t a2, uint64_t a3) { return caldera_syscall5(CALDERA_SYS_WINDOW, op, a1, a2, a3, 0); }
 static inline int64_t sys_sendto6(int64_t fd, const void *buf, uint64_t len, const caldera_sockaddr6 *to) { return caldera_syscall5(CALDERA_SYS_SENDTO6, (uint64_t)fd, (uint64_t)buf, len, (uint64_t)to, 0); }
 static inline int64_t sys_recvfrom6(int64_t fd, void *buf, uint64_t cap, caldera_sockaddr6 *from) { return caldera_syscall5(CALDERA_SYS_RECVFROM6, (uint64_t)fd, (uint64_t)buf, cap, (uint64_t)from, 0); }
+static inline int64_t sys_connect6(int64_t fd, const caldera_sockaddr6 *to) { return caldera_syscall3(CALDERA_SYS_CONNECT6, (uint64_t)fd, (uint64_t)to, 0); }
 static inline int64_t sys_ping6(const uint8_t dst[16], uint64_t timeout_ms) { return caldera_syscall3(CALDERA_SYS_PING6, (uint64_t)dst, timeout_ms, 0); }
 static inline int64_t sys_netinfo6(caldera_net6_info *info) { return caldera_syscall3(CALDERA_SYS_NETINFO6, (uint64_t)info, 0, 0); }
 static inline int64_t sys_clock_set(int64_t unix_us, uint64_t source) { return caldera_syscall3(CALDERA_SYS_CLOCK, CALDERA_CLOCK_SET, (uint64_t)unix_us, source); }

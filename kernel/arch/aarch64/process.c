@@ -311,6 +311,15 @@ static INT64 net_syscall(caldera_process *p, UINT64 nr, const UINT64 a[6], const
     if (id < 0) return id;
     const void *key = 0;
     switch (nr) {
+    case CALDERA_SYS_CONNECT6: {
+        caldera_sockaddr6 to; if (!caldera_process_copy_in(p, &to, a[1], sizeof to)) return CALDERA_E_FAULT;
+        if (to.port == 0 || to.port > 65535) return CALDERA_E_INVAL;
+        for (;;) {
+            int r = n->connect6(id, to.ip, (UINT16)to.port, &key);
+            if (r != CALDERA_E_AGAIN) return r;
+            if (!key || !ops->block || !safe_block(p, ops, key)) return CALDERA_E_AGAIN;
+        }
+    }
     case CALDERA_SYS_SENDTO6: {
         UINT8 buf[CALDERA_SOCK6_UDP_MAX]; caldera_sockaddr6 to;
         if (a[2] > CALDERA_SOCK6_UDP_MAX) return CALDERA_E_INVAL;
@@ -682,7 +691,7 @@ static INT64 syscall_inner(caldera_process *p, UINT64 nr, const UINT64 a[6], con
         if (!ops->kill) return CALDERA_E_NOSYS;
         if (a[0] == p->pid) return CALDERA_E_INVAL;
         return ops->kill(p, a[0]);
-    case CALDERA_SYS_SENDTO6: case CALDERA_SYS_RECVFROM6: case CALDERA_SYS_PING6: case CALDERA_SYS_NETINFO6: case CALDERA_SYS_SOCKET: case CALDERA_SYS_BIND: case CALDERA_SYS_CONNECT: case CALDERA_SYS_SENDTO: case CALDERA_SYS_RECVFROM: case CALDERA_SYS_SOCKTIMEOUT: case CALDERA_SYS_LISTEN: case CALDERA_SYS_ACCEPT:
+    case CALDERA_SYS_CONNECT6: case CALDERA_SYS_SENDTO6: case CALDERA_SYS_RECVFROM6: case CALDERA_SYS_PING6: case CALDERA_SYS_NETINFO6: case CALDERA_SYS_SOCKET: case CALDERA_SYS_BIND: case CALDERA_SYS_CONNECT: case CALDERA_SYS_SENDTO: case CALDERA_SYS_RECVFROM: case CALDERA_SYS_SOCKTIMEOUT: case CALDERA_SYS_LISTEN: case CALDERA_SYS_ACCEPT:
         return net_syscall(p, nr, a, ops);
     default:
         if (nr >= CALDERA_SYS_OPEN && nr <= CALDERA_SYS_GETCWD) return ops->vfs ? file_syscall(p, nr, a, ops) : CALDERA_E_NOSYS;

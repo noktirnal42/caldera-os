@@ -93,6 +93,32 @@ rx(MAC, RMAC, ip6(GW, GLOBAL, 17, bytes(10))[:30]); emit("udpnone")             
 emit("stat", "bad_checksum", 4); emit("stat", "ns_in", 2); emit("stat", "na_in", 1)
 rx(MAC, RMAC, ra(lifetime=0)); emit("ping6", H(FAR), 8, 9, 4); emit("notx")                                         # the router withdraws itself: nothing can be sent off-link
 rx(MAC, RMAC, ra())
+# ---- TCP over IPv6: connect, exchange data, close; and a refusal for a closed port ----
+def tcp(src, dst, sp, dp, seq, ack, flags, win, data=b"", mss=False, bad=False):
+    opts = b"\x02\x04\x05\xb4" if mss else b""; hlen = 20 + len(opts)
+    h = struct.pack(">HHIIBBHHH", sp, dp, seq, ack, (hlen // 4) << 4, flags, win, 0, 0) + opts + data
+    c = csum(src, dst, 6, h) ^ (1 if bad else 0); return ip6(src, dst, 6, h[:16] + struct.pack(">H", c) + h[18:])
+SYN, ACK_, PSH, FIN, RST = 2, 0x10, 8, 1, 4
+iss = ((0x1000 + 64000) ^ (1000 * 250)) & 0xFFFFFFFF; S0 = 0x01020304; LP = 49152
+emit("tcpconnect", H(GW), 80)
+tx(RMAC, tcp(GLOBAL, GW, LP, 80, iss, 0, SYN, 4096, mss=True))
+emit("tcpstate", "SYN_SENT")
+rx(MAC, RMAC, tcp(GW, GLOBAL, 80, LP, S0, iss + 1, SYN | ACK_, 8192, mss=True, bad=True)); emit("tcpstate", "SYN_SENT"); emit("notx")        # a bad checksum is ignored
+rx(MAC, RMAC, tcp(GW, GLOBAL, 80, LP, S0, iss + 99, SYN | ACK_, 8192, mss=True)); tx(RMAC, tcp(GLOBAL, GW, LP, 80, iss + 99, 0, RST, 0)); emit("tcpstate", "SYN_SENT")   # an acknowledgement of something we never sent: reset
+rx(MAC, RMAC, tcp(GW, GLOBAL, 80, LP, S0, iss + 1, SYN | ACK_, 8192, mss=True)); tx(RMAC, tcp(GLOBAL, GW, LP, 80, iss + 1, S0 + 1, ACK_, 4096)); emit("tcpstate", "ESTABLISHED")
+emit("tcpwrite", b"hello".hex()); tx(RMAC, tcp(GLOBAL, GW, LP, 80, iss + 1, S0 + 1, ACK_ | PSH, 4096, b"hello"))
+rx(MAC, RMAC, tcp(GW, GLOBAL, 80, LP, S0 + 1, iss + 6, ACK_ | PSH, 8192, b"world")); tx(RMAC, tcp(GLOBAL, GW, LP, 80, iss + 6, S0 + 6, ACK_, 4096 - 5))
+emit("tcpread", b"world".hex())
+rx(MAC, RMAC, tcp(GW, GLOBAL, 80, LP, S0 + 1, iss + 6, ACK_ | PSH, 8192, b"old data"))                                                   # a duplicate of data we already have: re-acknowledged, not delivered twice
+tx(RMAC, tcp(GLOBAL, GW, LP, 80, iss + 6, S0 + 6, ACK_, 4096)); emit("tcpnone")
+rx(MAC, PMAC, tcp(PEER, GLOBAL, 80, LP, 777, iss + 6, ACK_, 100)); tx(PMAC, tcp(GLOBAL, PEER, LP, 80, iss + 6, 0, RST, 0)); emit("tcpstate", "ESTABLISHED")   # the same ports from another host are not our connection
+emit("tcplisten", 8080); iss2 = ((0x1000 + 2 * 64000) ^ (1000 * 250)) & 0xFFFFFFFF
+rx(MAC, PMAC, tcp(PEER, GLOBAL, 5555, 8080, 7000, 0, SYN, 8192, mss=True)); tx(PMAC, tcp(GLOBAL, PEER, 8080, 5555, iss2, 7001, SYN | ACK_, 4096, mss=True)); emit("lstate", "SYN_RECEIVED")
+rx(MAC, PMAC, tcp(PEER, GLOBAL, 5555, 8080, 7001, iss2 + 1, ACK_, 8192)); emit("lstate", "ESTABLISHED")
+rx(MAC, PMAC, tcp(PEER, GLOBAL, 5555, 8080, 7001, iss2 + 1, ACK_ | PSH, 8192, b"hi there")); tx(PMAC, tcp(GLOBAL, PEER, 8080, 5555, iss2 + 1, 7009, ACK_, 4096 - 8)); emit("lread", b"hi there".hex())
+emit("tcpclose"); tx(RMAC, tcp(GLOBAL, GW, LP, 80, iss + 6, S0 + 6, FIN | ACK_, 4096)); emit("tcpstate", "FIN_WAIT_1")
+rx(MAC, RMAC, tcp(GW, GLOBAL, 80, LP, S0 + 6, iss + 7, ACK_ | FIN, 8192)); tx(RMAC, tcp(GLOBAL, GW, LP, 80, iss + 7, S0 + 7, ACK_, 4096)); emit("tcpstate", "TIME_WAIT")
+rx(MAC, RMAC, tcp(GW, GLOBAL, 9999, LP + 1, 500, 0, SYN, 8192)); tx(RMAC, tcp(GLOBAL, GW, LP + 1, 9999, 0, 501, RST | ACK_, 0))           # a SYN to a port nobody listens on: refused
 # the router's lifetime ends: the address and the router are forgotten (and nothing can be sent off-link)
 emit("time", 1000 + 1800 * 1000 + 5)
 tx(mmac(ALLROUTERS), icmp(LL, ALLROUTERS, 133, bytes(4) + b"\x01\x01" + MAC))                              # it asks for a router again

@@ -46,6 +46,7 @@ enum {
     CALDERA_SYS_RECVFROM6 = 42,   /* (fd, buf*, cap, caldera_sockaddr6* or 0) the next IPv6 UDP datagram's length; waits up to the socket timeout */
     CALDERA_SYS_PING6 = 43,       /* (dst[16]*, timeout_ms <= 60000) an ICMPv6 echo to that address: the round trip in milliseconds, E_TIMEDOUT if no reply; needs CALDERA_CAP_NET */
     CALDERA_SYS_NETINFO6 = 44,    /* (caldera_net6_info*) the system's IPv6 addresses */
+    CALDERA_SYS_CONNECT6 = 45,    /* (fd, caldera_sockaddr6*) TCP over IPv6: connect and wait (the socket is a CALDERA_SOCK_TCP one; read, write and close work as for IPv4) */
     CALDERA_SYS_WINDOW = 40,      /* (op, a1, a2, a3) windows on the desktop; needs CALDERA_CAP_GUI. op 0 CREATE (a1: width, a2: height, a3: title string): returns a window id; op 1 PRESENT (a1: id, a2: width*height 32-bit 0xRRGGBB pixels): copy the picture in; op 2 EVENT (a1: id, a2: caldera_win_event*, a3: milliseconds to wait for one, 0 = do not wait, at most one minute): 1 if an event was returned, 0 if none, E_BADHANDLE if the window is gone (closed by the user); op 3 CLOSE (a1: id). */
     CALDERA_SYS_KILL = 33         /* (pid) end a running child of the caller; wait() then reports it as killed. E_NOCHILD if it is not one, E_AGAIN if it is inside the kernel doing work that cannot be abandoned (try again) */
 };

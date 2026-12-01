@@ -388,28 +388,37 @@ int caldera_dns_parse_response(const UINT8 *m, UINT32 len, UINT16 id, UINT32 *ip
 }
 
 /* ---- TCP ---- */
+static int same6(const UINT8 *a, const UINT8 *b) { for (int i = 0; i < 16; ++i) if (a[i] != b[i]) return 0; return 1; }
 static caldera_tcp_conn *tcp_slot(caldera_net *net, int i) { return i >= 0 && i < CALDERA_NET_TCP_CONNS ? &net->tcp[i] : 0; }
 
 static UINT32 tcp_window(const caldera_tcp_conn *c) { return CALDERA_TCP_BUFFER - c->rx_count; }
 
 /* Build and send one segment to the connection's peer. */
-static void tcp_emit(caldera_net *net, UINT32 dst_ip, UINT16 sport, UINT16 dport, UINT32 seq, UINT32 ack, UINT8 flags,
+static void tcp_emit(caldera_net *net, int v6, UINT32 dst_ip, const UINT8 *dst6, UINT16 sport, UINT16 dport, UINT32 seq, UINT32 ack, UINT8 flags,
                      UINT32 window, const UINT8 *data, UINT32 dlen, int with_mss) {
-    UINT8 *t = net->txbuf + ETH_HDR + IP_HDR;
+    UINT8 seg6[24 + 1460];                                       /* IPv6 segments are built here and handed to net6.c; IPv4 ones in place in the frame */
+    UINT8 *t = v6 ? seg6 : net->txbuf + ETH_HDR + IP_HDR;
+    if (v6 && dlen > 1460) return;
     UINT32 hlen = with_mss ? 24 : 20;
     wr16(t, sport); wr16(t + 2, dport); wr32(t + 4, seq); wr32(t + 8, ack);
     t[12] = (UINT8)(hlen / 4 << 4); t[13] = flags; wr16(t + 14, window > 0xFFFF ? 0xFFFF : window);
     wr16(t + 16, 0); wr16(t + 18, 0);
     if (with_mss) { t[20] = 2; t[21] = 4; wr16(t + 22, CALDERA_TCP_MSS); }
     if (dlen) copy(t + hlen, data, dlen);
+    ++net->stats.tcp_segments;
+    if (v6) {
+        UINT8 src[16]; caldera_net6_pick_source(net, dst6, src);
+        wr16(t + 16, caldera_net6_checksum(src, dst6, 6, t, hlen + dlen));
+        caldera_net6_send(net, dst6, 6, t, hlen + dlen);
+        return;
+    }
     UINT16 c = csum_finish(csum_add(pseudo_sum(net->ip, dst_ip, PROTO_TCP, hlen + dlen), t, hlen + dlen));
     wr16(t + 16, c);
-    ++net->stats.tcp_segments;
     ip_send(net, dst_ip, PROTO_TCP, hlen + dlen);
 }
 
 static void tcp_ack(caldera_net *net, caldera_tcp_conn *c) {
-    tcp_emit(net, c->remote_ip, c->local_port, c->remote_port, c->snd_nxt, c->rcv_nxt, TCP_ACK, tcp_window(c), 0, 0, 0);
+    tcp_emit(net, c->v6, c->remote_ip, c->remote6, c->local_port, c->remote_port, c->snd_nxt, c->rcv_nxt, TCP_ACK, tcp_window(c), 0, 0, 0);
 }
 
 static void tcp_arm(caldera_net *net, caldera_tcp_conn *c) { c->timer = net->now + c->rto; }
@@ -427,13 +436,13 @@ static void tcp_output(caldera_net *net, caldera_tcp_conn *c) {
         UINT32 n = c->tx_len - in_flight;
         if (n > c->mss) n = c->mss;
         if (n > limit - in_flight) n = limit - in_flight;
-        tcp_emit(net, c->remote_ip, c->local_port, c->remote_port, c->snd_nxt, c->rcv_nxt, TCP_ACK | TCP_PSH, tcp_window(c), c->tx + in_flight, n, 0);
+        tcp_emit(net, c->v6, c->remote_ip, c->remote6, c->local_port, c->remote_port, c->snd_nxt, c->rcv_nxt, TCP_ACK | TCP_PSH, tcp_window(c), c->tx + in_flight, n, 0);
         c->snd_nxt += n; in_flight += n;
         c->bytes_out += n;
         if (!c->timer) tcp_arm(net, c);
     }
     if (c->fin_queued && !c->fin_sent && c->tx_len == in_flight) {
-        tcp_emit(net, c->remote_ip, c->local_port, c->remote_port, c->snd_nxt, c->rcv_nxt, TCP_FIN | TCP_ACK, tcp_window(c), 0, 0, 0);
+        tcp_emit(net, c->v6, c->remote_ip, c->remote6, c->local_port, c->remote_port, c->snd_nxt, c->rcv_nxt, TCP_FIN | TCP_ACK, tcp_window(c), 0, 0, 0);
         c->snd_nxt += 1; c->fin_sent = 1;
         if (c->state == TCP_ESTABLISHED) c->state = TCP_FIN_WAIT_1;
         else if (c->state == TCP_CLOSE_WAIT) c->state = TCP_LAST_ACK;
@@ -442,7 +451,7 @@ static void tcp_output(caldera_net *net, caldera_tcp_conn *c) {
 }
 
 static void tcp_send_syn(caldera_net *net, caldera_tcp_conn *c, int with_ack) {
-    tcp_emit(net, c->remote_ip, c->local_port, c->remote_port, c->iss, c->rcv_nxt, (UINT8)(TCP_SYN | (with_ack ? TCP_ACK : 0)), tcp_window(c), 0, 0, 1);
+    tcp_emit(net, c->v6, c->remote_ip, c->remote6, c->local_port, c->remote_port, c->iss, c->rcv_nxt, (UINT8)(TCP_SYN | (with_ack ? TCP_ACK : 0)), tcp_window(c), 0, 0, 1);
 }
 
 static void tcp_reset_conn(caldera_tcp_conn *c) {
@@ -452,12 +461,12 @@ static void tcp_reset_conn(caldera_tcp_conn *c) {
 
 static UINT32 next_isn(caldera_net *net) { net->isn_counter += 64000u; return net->isn_counter ^ (UINT32)(net->now * 250u); }
 
-int caldera_tcp_connect(caldera_net *net, UINT32 dst_ip, UINT16 dst_port) {
+static int tcp_connect_impl(caldera_net *net, int v6, UINT32 dst_ip, const UINT8 *dst6, UINT16 dst_port) {
     for (int i = 0; i < CALDERA_NET_TCP_CONNS; ++i) {
         caldera_tcp_conn *c = &net->tcp[i];
         if (c->state != TCP_CLOSED || c->rx_count) continue;
         tcp_reset_conn(c);
-        c->remote_ip = dst_ip; c->remote_port = dst_port;
+        c->remote_ip = dst_ip; c->remote_port = dst_port; c->v6 = v6; if (v6) for (int q = 0; q < 16; ++q) c->remote6[q] = dst6[q];
         c->local_port = net->next_port++; if (net->next_port < 49152) net->next_port = 49152;
         c->iss = next_isn(net); c->snd_una = c->iss; c->snd_nxt = c->iss + 1;
         c->peer_window = 0;
@@ -469,6 +478,10 @@ int caldera_tcp_connect(caldera_net *net, UINT32 dst_ip, UINT16 dst_port) {
     return -1;
 }
 
+static void tcp_input(caldera_net *net, int v6, UINT32 src_ip, UINT32 dst_ip, const UINT8 *src6, const UINT8 *dst6, const UINT8 *p, UINT32 len);
+void caldera_net_tcp6_input(caldera_net *net, const UINT8 src[16], const UINT8 dst[16], const UINT8 *segment, UINT32 length) { tcp_input(net, 1, 0, 0, src, dst, segment, length); }
+int caldera_tcp_connect(caldera_net *net, UINT32 dst_ip, UINT16 dst_port) { return tcp_connect_impl(net, 0, dst_ip, 0, dst_port); }
+int caldera_tcp_connect6(caldera_net *net, const UINT8 dst[16], UINT16 dst_port) { return tcp_connect_impl(net, 1, 0, dst, dst_port); }
 int caldera_tcp_listen(caldera_net *net, UINT16 port) {
     if (!port) return -1;
     for (int i = 0; i < CALDERA_NET_TCP_CONNS; ++i) if (net->tcp[i].state == TCP_LISTEN && net->tcp[i].local_port == port) return -1;
@@ -482,11 +495,11 @@ int caldera_tcp_listen(caldera_net *net, UINT16 port) {
     return -1;
 }
 
-static void tcp_input(caldera_net *net, UINT32 src_ip, UINT32 dst_ip, const UINT8 *p, UINT32 len) {
+static void tcp_input(caldera_net *net, int v6, UINT32 src_ip, UINT32 dst_ip, const UINT8 *src6, const UINT8 *dst6, const UINT8 *p, UINT32 len) {
     if (len < 20) return;
     UINT32 hlen = (UINT32)(p[12] >> 4) * 4;
     if (hlen < 20 || hlen > len) return;
-    if (csum_finish(csum_add(pseudo_sum(src_ip, dst_ip, PROTO_TCP, len), p, len)) != 0) { ++net->stats.bad_checksum; return; }
+    if (v6 ? caldera_net6_checksum(src6, dst6, 6, p, len) != 0 : csum_finish(csum_add(pseudo_sum(src_ip, dst_ip, PROTO_TCP, len), p, len)) != 0) { ++net->stats.bad_checksum; return; }
     ++net->stats.tcp_segments;
     UINT16 sport = rd16(p), dport = rd16(p + 2);
     UINT32 seq = rd32(p + 4), ack = rd32(p + 8), window = rd16(p + 14);
@@ -507,7 +520,7 @@ static void tcp_input(caldera_net *net, UINT32 src_ip, UINT32 dst_ip, const UINT
     caldera_tcp_conn *c = 0;
     for (int i = 0; i < CALDERA_NET_TCP_CONNS && !c; ++i) {
         caldera_tcp_conn *k = &net->tcp[i];
-        if (k->state != TCP_CLOSED && k->state != TCP_LISTEN && k->local_port == dport && k->remote_port == sport && k->remote_ip == src_ip) c = k;
+        if (k->state != TCP_CLOSED && k->state != TCP_LISTEN && k->local_port == dport && k->remote_port == sport && k->v6 == v6 && (v6 ? same6(k->remote6, src6) : k->remote_ip == src_ip)) c = k;
     }
     if (!c) for (int i = 0; i < CALDERA_NET_TCP_CONNS && !c; ++i)
         if (net->tcp[i].state == TCP_LISTEN && net->tcp[i].local_port == dport) c = &net->tcp[i];
@@ -515,15 +528,15 @@ static void tcp_input(caldera_net *net, UINT32 src_ip, UINT32 dst_ip, const UINT
         if (flags & TCP_RST) return;
         ++net->stats.rst_sent;
         UINT32 seglen = dlen + ((flags & TCP_SYN) ? 1u : 0u) + ((flags & TCP_FIN) ? 1u : 0u);
-        if (flags & TCP_ACK) tcp_emit(net, src_ip, dport, sport, ack, 0, TCP_RST, 0, 0, 0, 0);
-        else tcp_emit(net, src_ip, dport, sport, 0, seq + seglen, TCP_RST | TCP_ACK, 0, 0, 0, 0);
+        if (flags & TCP_ACK) tcp_emit(net, v6, src_ip, src6, dport, sport, ack, 0, TCP_RST, 0, 0, 0, 0);
+        else tcp_emit(net, v6, src_ip, src6, dport, sport, 0, seq + seglen, TCP_RST | TCP_ACK, 0, 0, 0, 0);
         return;
     }
 
     if (c->state == TCP_LISTEN) {
         if (flags & TCP_RST) return;
         if (!(flags & TCP_SYN) || (flags & TCP_ACK)) return;
-        c->remote_ip = src_ip; c->remote_port = sport;
+        c->v6 = v6; c->remote_ip = src_ip; c->remote_port = sport; if (v6) for (int q = 0; q < 16; ++q) c->remote6[q] = src6[q];
         c->mss = (UINT16)(peer_mss < CALDERA_TCP_MSS ? peer_mss : CALDERA_TCP_MSS);
         c->rcv_nxt = seq + 1; c->iss = next_isn(net); c->snd_una = c->iss; c->snd_nxt = c->iss + 1;
         c->peer_window = window; c->state = TCP_SYN_RECEIVED;
@@ -532,7 +545,7 @@ static void tcp_input(caldera_net *net, UINT32 src_ip, UINT32 dst_ip, const UINT
     }
     if (c->state == TCP_SYN_SENT) {
         if (flags & TCP_ACK) {
-            if (ack != c->snd_nxt) { if (!(flags & TCP_RST)) tcp_emit(net, src_ip, dport, sport, ack, 0, TCP_RST, 0, 0, 0, 0); return; }
+            if (ack != c->snd_nxt) { if (!(flags & TCP_RST)) tcp_emit(net, v6, src_ip, src6, dport, sport, ack, 0, TCP_RST, 0, 0, 0, 0); return; }
             if (flags & TCP_RST) { tcp_free(c, TCP_ERR_RESET); return; }
         } else if (flags & TCP_RST) return;
         if (flags & TCP_SYN) {
@@ -561,7 +574,7 @@ static void tcp_input(caldera_net *net, UINT32 src_ip, UINT32 dst_ip, const UINT
     /* ACK processing. */
     if (c->state == TCP_SYN_RECEIVED) {
         if (ack == c->snd_nxt) { c->snd_una = ack; c->state = TCP_ESTABLISHED; c->timer = 0; c->retries = 0; c->rto = RTO_INITIAL_MS; }
-        else { tcp_emit(net, src_ip, dport, sport, ack, 0, TCP_RST, 0, 0, 0, 0); return; }
+        else { tcp_emit(net, v6, src_ip, src6, dport, sport, ack, 0, TCP_RST, 0, 0, 0, 0); return; }
     } else if (seq_lt(c->snd_una, ack) && seq_le(ack, c->snd_nxt)) {
         UINT32 n = ack - c->snd_una;
         UINT32 data_in_flight = c->snd_nxt - c->snd_una - (c->fin_sent ? 1u : 0u);
@@ -640,7 +653,7 @@ void caldera_tcp_abort(caldera_net *net, int conn) {
     caldera_tcp_conn *c = tcp_slot(net, conn);
     if (!c) return;
     if (c->state != TCP_CLOSED && c->state != TCP_LISTEN && c->state != TCP_SYN_SENT)
-        tcp_emit(net, c->remote_ip, c->local_port, c->remote_port, c->snd_nxt, c->rcv_nxt, TCP_RST | TCP_ACK, 0, 0, 0, 0);
+        tcp_emit(net, c->v6, c->remote_ip, c->remote6, c->local_port, c->remote_port, c->snd_nxt, c->rcv_nxt, TCP_RST | TCP_ACK, 0, 0, 0, 0);
     c->rx_count = 0;
     tcp_free(c, TCP_ERR_NONE);
 }
@@ -662,9 +675,9 @@ static void tcp_timer(caldera_net *net, caldera_tcp_conn *c) {
         UINT32 data_in_flight = c->snd_nxt - c->snd_una - (c->fin_sent ? 1u : 0u);
         if (data_in_flight) {                                     /* resend the oldest unacknowledged data */
             UINT32 n = data_in_flight < c->mss ? data_in_flight : c->mss;
-            tcp_emit(net, c->remote_ip, c->local_port, c->remote_port, c->snd_una, c->rcv_nxt, TCP_ACK | TCP_PSH, tcp_window(c), c->tx, n, 0);
+            tcp_emit(net, c->v6, c->remote_ip, c->remote6, c->local_port, c->remote_port, c->snd_una, c->rcv_nxt, TCP_ACK | TCP_PSH, tcp_window(c), c->tx, n, 0);
         } else if (c->fin_sent) {
-            tcp_emit(net, c->remote_ip, c->local_port, c->remote_port, c->snd_nxt - 1, c->rcv_nxt, TCP_FIN | TCP_ACK, tcp_window(c), 0, 0, 0);
+            tcp_emit(net, c->v6, c->remote_ip, c->remote6, c->local_port, c->remote_port, c->snd_nxt - 1, c->rcv_nxt, TCP_FIN | TCP_ACK, tcp_window(c), 0, 0, 0);
         }
     }
 }
@@ -694,7 +707,7 @@ static void ip_input(caldera_net *net, const UINT8 *src_mac, const UINT8 *p, UIN
     UINT32 plen = total - ihl;
     if (p[9] == PROTO_ICMP) icmp_input(net, src, payload, plen);
     else if (p[9] == PROTO_UDP) udp_input(net, src, dst, payload, plen);
-    else if (p[9] == PROTO_TCP && net->ip) tcp_input(net, src, dst, payload, plen);
+    else if (p[9] == PROTO_TCP && net->ip) tcp_input(net, 0, src, dst, 0, 0, payload, plen);
 }
 
 void caldera_net_input(caldera_net *net, const UINT8 *frame, UINT32 length, UINT64 now_ms) {
