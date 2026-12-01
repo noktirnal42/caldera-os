@@ -40,11 +40,11 @@ static inline int skip_name(const uint8_t *m, int n, int pos) {
     return -1;
 }
 
-/* Look up `name`; returns 0 with *ip set, 1 if the server said no / had no address, 2 on no reply or a send failure, 3 if sockets are not allowed,
- * 4 for a malformed name. */
-static inline int resolve_name6(const char *name, const uint8_t server[16], uint32_t *ip);
-static inline int resolve_name(const char *name, uint32_t server, uint32_t *ip) {
-    int64_t fd = sys_socket(CALDERA_SOCK_UDP);
+/* One DNS question of type `qtype` (1 = A, 28 = AAAA) sent to a server reached over IPv4 (`v6server` 0, address `s4`) or over IPv6 (`v6server` 1, address `s6`).
+ * Returns 0 with the first matching record's data copied to `out` (4 or 16 bytes, `*outlen` says which), 1 if the server answered but had no such record, 2 on no
+ * reply or a send failure, 3 if sockets are not allowed, 4 for a malformed name. */
+static inline int dns_lookup(const char *name, int qtype, int v6server, uint32_t s4, const uint8_t *s6, uint8_t *out, int *outlen) {
+    int64_t fd = sys_socket(v6server ? CALDERA_SOCK_UDP6 : CALDERA_SOCK_UDP);
     if (fd == CALDERA_E_PERM) return 3;
     if (fd < 0) return 2;
     sys_socktimeout((int)fd, 2000);
@@ -53,10 +53,12 @@ static inline int resolve_name(const char *name, uint32_t server, uint32_t *ip) 
     memset(q, 0, 12); q[0] = (uint8_t)(id >> 8); q[1] = (uint8_t)id; q[2] = 1; q[5] = 1;
     int n = put_name(q + 12, (int)sizeof q - 12 - 4, name);
     if (n < 0) { sys_close((int)fd); return 4; }
-    int qlen = 12 + n; q[qlen++] = 0; q[qlen++] = 1; q[qlen++] = 0; q[qlen++] = 1;
+    int qlen = 12 + n; q[qlen++] = 0; q[qlen++] = (uint8_t)qtype; q[qlen++] = 0; q[qlen++] = 1;
+    caldera_sockaddr6 sv; if (v6server) { memcpy(sv.ip, s6, 16); sv.port = 53; }
     for (int attempt = 0; attempt < 2; ++attempt) {
-        if (sys_sendto((int)fd, q, (uint64_t)qlen, server, 53) < 0) { sys_close((int)fd); return 2; }
-        int64_t got = sys_recvfrom((int)fd, r, sizeof r, 0);
+        int64_t sr = v6server ? sys_sendto6((int)fd, q, (uint64_t)qlen, &sv) : sys_sendto((int)fd, q, (uint64_t)qlen, s4, 53);
+        if (sr < 0) { sys_close((int)fd); return 2; }
+        int64_t got = v6server ? sys_recvfrom6((int)fd, r, sizeof r, 0) : sys_recvfrom((int)fd, r, sizeof r, 0);
         if (got == CALDERA_E_TIMEDOUT) continue;
         if (got < 12) { sys_close((int)fd); return 2; }
         if (r[0] != (uint8_t)(id >> 8) || r[1] != (uint8_t)id || !(r[2] & 0x80)) continue;
@@ -71,7 +73,7 @@ static inline int resolve_name(const char *name, uint32_t server, uint32_t *ip) 
             if (pos < 0 || pos + 10 > got) break;
             int type = (r[pos] << 8) | r[pos + 1], rdlen = (r[pos + 8] << 8) | r[pos + 9];
             pos += 10;
-            if (type == 1 && rdlen == 4 && pos + 4 <= got) { *ip = ((uint32_t)r[pos] << 24) | ((uint32_t)r[pos + 1] << 16) | ((uint32_t)r[pos + 2] << 8) | r[pos + 3]; return 0; }
+            if (type == qtype && rdlen == (qtype == 28 ? 16 : 4) && pos + rdlen <= got) { memcpy(out, r + pos, (size_t)rdlen); *outlen = rdlen; return 0; }
             pos += rdlen;
         }
         return 1;
@@ -79,42 +81,20 @@ static inline int resolve_name(const char *name, uint32_t server, uint32_t *ip) 
     sys_close((int)fd);
     return 2;
 }
-static inline int resolve_name6(const char *name, const uint8_t server[16], uint32_t *ip) {
-    int64_t fd = sys_socket(CALDERA_SOCK_UDP6);
-    if (fd == CALDERA_E_PERM) return 3;
-    if (fd < 0) return 2;
-    sys_socktimeout((int)fd, 2000);
-    uint8_t q[300], r[600];
-    uint16_t id = 0xCA1D;
-    memset(q, 0, 12); q[0] = (uint8_t)(id >> 8); q[1] = (uint8_t)id; q[2] = 1; q[5] = 1;
-    int n = put_name(q + 12, (int)sizeof q - 12 - 4, name);
-    if (n < 0) { sys_close((int)fd); return 4; }
-    int qlen = 12 + n; q[qlen++] = 0; q[qlen++] = 1; q[qlen++] = 0; q[qlen++] = 1;
-    for (int attempt = 0; attempt < 2; ++attempt) {
-        caldera_sockaddr6 sv; memcpy(sv.ip, server, 16); sv.port = 53;
-        if (sys_sendto6((int)fd, q, (uint64_t)qlen, &sv) < 0) { sys_close((int)fd); return 2; }
-        int64_t got = sys_recvfrom6((int)fd, r, sizeof r, 0);
-        if (got == CALDERA_E_TIMEDOUT) continue;
-        if (got < 12) { sys_close((int)fd); return 2; }
-        if (r[0] != (uint8_t)(id >> 8) || r[1] != (uint8_t)id || !(r[2] & 0x80)) continue;
-        sys_close((int)fd);
-        if ((r[3] & 15) != 0) return 1;
-        int pos = skip_name(r, (int)got, 12);
-        if (pos < 0) return 1;
-        pos += 4;
-        int an = (r[6] << 8) | r[7];
-        for (int i = 0; i < an && pos < got; ++i) {
-            pos = skip_name(r, (int)got, pos);
-            if (pos < 0 || pos + 10 > got) break;
-            int type = (r[pos] << 8) | r[pos + 1], rdlen = (r[pos + 8] << 8) | r[pos + 9];
-            pos += 10;
-            if (type == 1 && rdlen == 4 && pos + 4 <= got) { *ip = ((uint32_t)r[pos] << 24) | ((uint32_t)r[pos + 1] << 16) | ((uint32_t)r[pos + 2] << 8) | r[pos + 3]; return 0; }
-            pos += rdlen;
-        }
-        return 1;
-    }
-    sys_close((int)fd);
-    return 2;
+/* Look up an IPv4 address (A record); same return codes as dns_lookup. */
+static inline int resolve_name(const char *name, uint32_t server, uint32_t *ip) {
+    uint8_t b[16]; int n = 0; int r = dns_lookup(name, 1, 0, server, 0, b, &n);
+    if (r == 0) *ip = ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) | ((uint32_t)b[2] << 8) | b[3];
+    return r;
+}
+static inline int resolve_name6(const char *name, const uint8_t server[16], uint32_t *ip) {       /* the A record, asked over IPv6 */
+    uint8_t b[16]; int n = 0; int r = dns_lookup(name, 1, 1, 0, server, b, &n);
+    if (r == 0) *ip = ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) | ((uint32_t)b[2] << 8) | b[3];
+    return r;
+}
+/* Look up an IPv6 address (AAAA record) through a resolver reached over IPv4 (default 10.0.2.3) or, with `server6`, over IPv6. */
+static inline int resolve_aaaa(const char *name, uint32_t server4, const uint8_t *server6, uint8_t out[16]) {
+    int n = 0; return dns_lookup(name, 28, server6 != 0, server4, server6, out, &n);
 }
 /* Read up to cap bytes of a small file; returns the byte count, or a negative error. */
 static inline int64_t tio_read_file_simple(const char *path, void *buf, size_t cap) {

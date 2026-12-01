@@ -73,32 +73,42 @@ again:
     else if (!strncmp(url, "http://", 7)) url += 7;
     else { eprintf("fetch: only http:// and https:// URLs are supported\n"); return 2; }
     static char host[96]; size_t hl = 0; int64_t port = use_tls ? 443 : 80;
-    while (url[hl] && url[hl] != '/' && url[hl] != ':') { if (hl >= sizeof host - 1) { eprintf("fetch: host name too long\n"); return 2; } host[hl] = url[hl]; ++hl; }
-    host[hl] = 0;
+    int literal6 = 0; uint8_t addr6[16];
+    if (url[0] == '[') {                                                                       /* http://[fec0::2]:8080/path: an IPv6 address */
+        size_t k = 1; while (url[k] && url[k] != ']') { if (k >= sizeof host - 3) { eprintf("fetch: host name too long\n"); return 2; } host[k - 1] = url[k]; ++k; }
+        if (url[k] != ']') { eprintf("fetch: bad URL\n"); return 2; }
+        host[k - 1] = 0; if (!parse_ipv6(host, addr6)) { eprintf("fetch: bad IPv6 address\n"); return 2; }
+        if (use_tls) { eprintf("fetch: https to an IPv6 address is not supported (certificates are checked by name)\n"); return 2; }
+        literal6 = 1; hl = k + 1;
+    } else {
+        while (url[hl] && url[hl] != '/' && url[hl] != ':') { if (hl >= sizeof host - 1) { eprintf("fetch: host name too long\n"); return 2; } host[hl] = url[hl]; ++hl; }
+        host[hl] = 0;
+    }
     const char *p = url + hl;
     if (*p == ':') { ++p; port = atoi(p); while (*p >= '0' && *p <= '9') ++p; if (port < 1 || port > 65535) { eprintf("fetch: bad port\n"); return 2; } }
     const char *path = *p ? p : "/";
     if (!host[0] || *path != '/') { eprintf("fetch: bad URL\n"); return 2; }
     if (strlen(path) > 2000) { eprintf("fetch: path too long\n"); return 2; }
     for (const char *c = path; *c; ++c) if ((unsigned char)*c <= ' ' || *c == 0x7F) { eprintf("fetch: the path may not contain spaces or control characters\n"); return 2; }
-    uint32_t ip = resolve_override ? resolve_override : parse_ipv4(host);
+    uint32_t ip = literal6 ? 1 : resolve_override ? resolve_override : parse_ipv4(host); int use6 = literal6;
     if (!ip) {
         int r = resolve_name(host, 0x0A000203u, &ip);
         if (r == 3) { eprintf("fetch: this program may not use the network\n"); return 3; }
-        if (r) { eprintf("fetch: cannot resolve %s\n", host); return 1; }
+        if (r) { int r6 = resolve_aaaa(host, 0x0A000203u, 0, addr6); if (r6 == 0) use6 = 1; else { eprintf("fetch: cannot resolve %s\n", host); return 1; } }       /* no A record: try the AAAA one */
     }
     if (ofile && out_fd == 1) { int64_t f = sys_open(ofile, CALDERA_O_WRONLY | CALDERA_O_CREAT | CALDERA_O_TRUNC); if (f < 0) { eprintf("fetch: cannot create %s\n", ofile); return 1; } out_fd = (int)f; }
     int64_t fd = sys_socket(CALDERA_SOCK_TCP);
     if (fd == CALDERA_E_PERM) { eprintf("fetch: this program may not use the network\n"); return 3; }
     if (fd >= 0 && timeout_s) sys_socktimeout((int)fd, (uint64_t)timeout_s * 1000);
-    if (fd < 0 || sys_connect((int)fd, ip, (uint64_t)port) < 0) { eprintf("fetch: cannot connect to %s\n", host); return 1; }
+    caldera_sockaddr6 to6; memcpy(to6.ip, addr6, 16); to6.port = (uint32_t)port;
+    if (fd < 0 || (use6 ? sys_connect6((int)fd, &to6) : sys_connect((int)fd, ip, (uint64_t)port)) < 0) { eprintf("fetch: cannot connect to %s\n", host); return 1; }
     static char req[2300];
     int redirect = 0;
     int rl = 0;
     { static const char a[] = "GET "; memcpy(req, a, 4); rl = 4; }
     size_t pl = strlen(path); memcpy(req + rl, path, pl); rl += (int)pl;
     { static const char b[] = " HTTP/1.1\r\nHost: "; memcpy(req + rl, b, sizeof b - 1); rl += (int)sizeof b - 1; }
-    memcpy(req + rl, host, hl); rl += (int)hl;
+    if (literal6) { size_t hn = strlen(host); req[rl++] = '['; memcpy(req + rl, host, hn); rl += (int)hn; req[rl++] = ']'; } else { memcpy(req + rl, host, hl); rl += (int)hl; }
     { static const char c[] = "\r\nUser-Agent: caldera-fetch\r\nAccept: */*\r\nConnection: close\r\n\r\n"; memcpy(req + rl, c, sizeof c - 1); rl += (int)sizeof c - 1; }
     sock_fd = (int)fd;
     if (use_tls && tls_connect(host)) return 1;

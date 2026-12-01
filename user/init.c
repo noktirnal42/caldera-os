@@ -559,6 +559,12 @@ int main(int argc, char **argv) {
                     }
                     int64_t rfd = sys_socket(CALDERA_SOCK_TCP); caldera_sockaddr6 refused; for (int i = 0; i < 16; ++i) refused.ip[i] = 0; refused.ip[0] = 0xFE; refused.ip[1] = 0xC0; refused.ip[15] = 2; refused.port = 18652;
                     if (rfd >= 0) { sys_socktimeout((int)rfd, 3000); int64_t rr = sys_connect6((int)rfd, &refused); check(rr < 0, "TCP over IPv6 to a port nobody listens on is refused"); sys_close((int)rfd); } }
+                  { char *h6[] = { "host", "-a", "example.com", 0 }; int hn = run_capture("/BIN/HOST.ELF", h6, -1, out, sizeof out, &status);
+                    check(status == 0 && hn > 0 && contains(out, "example.com has IPv6 address 2"), "host -a: an AAAA record from QEMU's resolver (needs internet)"); printf("init: host -a output: %s", out);
+                    char *f6[] = { "fetch", "http://[fec0::2]:18653/hello", 0 }; hn = run_capture("/BIN/FETCH.ELF", f6, -1, out, sizeof out, &status);
+                    check(status == 0 && hn == 22 && !memcmp(out, "hello over ipv6 http!\n", 22), "fetch http://[fec0::2]:PORT/ fetches a page over TCP/IPv6 from a Python HTTP server on the host");
+                    char *f7[] = { "fetch", "https://[fec0::2]:18653/hello", 0 }; run_capture("/BIN/FETCH.ELF", f7, -1, out, sizeof out, &status); check_eq(status, 2, "https to an IPv6 literal is refused (certificates are checked by name)");
+                    char *f8[] = { "fetch", "http://[not-an-address]/x", 0 }; run_capture("/BIN/FETCH.ELF", f8, -1, out, sizeof out, &status); check_eq(status, 2, "a malformed IPv6 literal is refused"); }
                   spawn_caps = 0;
                   if (!fails) printf("init: ipv6 ok\n");
               } }
