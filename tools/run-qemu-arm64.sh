@@ -29,8 +29,12 @@ NET_ARGS=(-global virtio-mmio.force-legacy=false -netdev "$NETDEV" -device virti
 # The host random source for the kernel's generator. CALDERA_NO_RNG=1 omits it (used to test the "not seeded" path: getrandom must refuse).
 [[ -z "${CALDERA_NO_RNG:-}" ]] && NET_ARGS+=(-object rng-random,filename=/dev/urandom,id=rng0 -device virtio-rng-device,rng=rng0)
 # Input devices for the live desktop: a keyboard and an absolute pointer (tablet) by default; CALDERA_MOUSE=1 adds a relative mouse, CALDERA_NO_INPUT=1 omits all of them.
-[[ -z "${CALDERA_NO_INPUT:-}" ]] && NET_ARGS+=(-device virtio-keyboard-device -device virtio-tablet-device)
-[[ -n "${CALDERA_MOUSE:-}" ]] && NET_ARGS+=(-device virtio-mouse-device)
+# (QEMU hands button events to the most recently registered pointer device that has buttons. With a tablet and a mouse both present, the tablet must be registered last so that it gets the buttons together with
+# its absolute moves; on the virtio-mmio machine QEMU's registration order happens to give that, on PCI it must be asked for explicitly.)
+if [[ -z "${CALDERA_NO_INPUT:-}" ]]; then
+  if [[ -n "${CALDERA_MOUSE:-}" ]]; then NET_ARGS+=(-device virtio-keyboard-device -device virtio-mouse-device -device virtio-tablet-device)
+  else NET_ARGS+=(-device virtio-keyboard-device -device virtio-tablet-device); fi
+fi
 # CALDERA_USB=1 adds an xHCI controller with a USB keyboard and tablet (and CALDERA_USB=mouse also a USB mouse): the same events arrive through the USB HID driver.
 if [[ "${CALDERA_USB:-}" == bare ]]; then NET_ARGS+=(-device qemu-xhci,id=xhci)           # a controller only: devices are plugged in later through QMP device_add
 elif [[ -n "${CALDERA_USB:-}" ]]; then NET_ARGS+=(-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0); [[ "$CALDERA_USB" == mouse ]] && NET_ARGS+=(-device usb-mouse,bus=xhci.0); fi
@@ -38,6 +42,15 @@ elif [[ -n "${CALDERA_USB:-}" ]]; then NET_ARGS+=(-device qemu-xhci,id=xhci -dev
 if [[ -n "${CALDERA_USB_HUB:-}" ]]; then NET_ARGS+=(-device qemu-xhci,id=xhci -device usb-hub,bus=xhci.0,port=1 -device usb-kbd,bus=xhci.0,port=1.1 -device usb-tablet,bus=xhci.0,port=1.2 -device usb-mouse,bus=xhci.0,port=1.3); fi
 # CALDERA_USB_STORAGE=/path/to/raw.img attaches that image as a USB mass storage device on the xHCI controller (implies CALDERA_USB).
 if [[ -n "${CALDERA_USB_STORAGE:-}" ]]; then [[ -z "${CALDERA_USB:-}" ]] && NET_ARGS+=(-device qemu-xhci,id=xhci); NET_ARGS+=(-drive if=none,id=usbd,format=raw,file="$CALDERA_USB_STORAGE" -device usb-storage,drive=usbd,bus=xhci.0); fi
+# CALDERA_PCI_ONLY=1 turns every virtio device (the test disks, the system disk, network, random source, keyboard, tablet, mouse) from a virtio-mmio slot into a modern virtio PCI function, so the machine
+# has no virtio-mmio devices at all: the situation on VirtualBox and real hardware, where devices are discovered on the PCI bus (see kernel/arch/aarch64/virtio_bus.c).
+if [[ -n "${CALDERA_PCI_ONLY:-}" ]]; then
+  for ((i = 1; i <= ${#VIRTIO_ARGS[@]}; i++)); do VIRTIO_ARGS[i]="${VIRTIO_ARGS[i]/virtio-blk-device/virtio-blk-pci,disable-legacy=on}"; done
+  for ((i = 1; i <= ${#NET_ARGS[@]}; i++)); do
+    NET_ARGS[i]="${NET_ARGS[i]/virtio-net-device/virtio-net-pci,disable-legacy=on}"; NET_ARGS[i]="${NET_ARGS[i]/virtio-rng-device/virtio-rng-pci,disable-legacy=on}"
+    NET_ARGS[i]="${NET_ARGS[i]/virtio-keyboard-device/virtio-keyboard-pci,disable-legacy=on}"; NET_ARGS[i]="${NET_ARGS[i]/virtio-tablet-device/virtio-tablet-pci,disable-legacy=on}"; NET_ARGS[i]="${NET_ARGS[i]/virtio-mouse-device/virtio-mouse-pci,disable-legacy=on}"
+  done
+fi
 # CALDERA_QMP=/path/to/socket exposes the QMP control socket (tools/qemu_input.py injects keyboard and pointer events through it)
 QMP_ARGS=()
 [[ -n "${CALDERA_QMP:-}" ]] && QMP_ARGS=(-qmp "unix:$CALDERA_QMP,server,nowait")

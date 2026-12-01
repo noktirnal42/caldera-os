@@ -1,5 +1,6 @@
 #include "virtio_probe.h"
 #include "virtio_blk.h"
+#include "virtio_bus.h"
 #include "irq.h"
 #include "fs_test.h"
 #include "task.h"
@@ -96,19 +97,17 @@ UINT32 caldera_virtio_probe_all(caldera_pmm *pmm, caldera_virtio_report *report)
     UINT8 *buf = (UINT8 *)(UINTN)caldera_pmm_alloc_contiguous(pmm, pages);
     if (!buf) { if (report) *report = r; return 1; }
     UINT8 *buf2 = buf + 40 * 4096;
-    for (UINT32 slot = 0; slot < VIRT_VIRTIO_SLOTS; ++slot) {
-        mmio_t m = { (volatile UINT8 *)(UINTN)(VIRT_VIRTIO_BASE + slot * VIRT_VIRTIO_STRIDE) };
-        UINT32 id = 0, vendor = 0;
-        int p = caldera_virtio_probe(&MMIO_OPS, &m, &id, &vendor);
-        if (p == 0) continue;
-        say("CALDERA ARM64: virtio-mmio slot "); say_dec(slot);
-        if (p < 0) { say(": unsupported transport (legacy layout)\r\n"); ++r.unsupported; continue; }
+    caldera_vbus_dev bd;
+    for (unsigned di = 0; caldera_vbus_get(di, &bd); ++di) {                                                         /* every virtio device, on MMIO slots and on PCI */
+        UINT32 id = bd.type;
+        say(bd.pci ? "CALDERA ARM64: virtio-pci device " : "CALDERA ARM64: virtio-mmio slot "); say_dec(bd.slot);
+        if (id == CALDERA_VBUS_UNSUPPORTED) { say(": unsupported transport (legacy layout)\r\n"); ++r.unsupported; continue; }
         say(": "); say(kind(id)); say(" device\r\n");
         ++r.devices;
         if (id != VIRTIO_ID_BLOCK) continue;
         ++r.block_devices;
         caldera_vblk vb;
-        int rc = caldera_vblk_init(&vb, &MMIO_OPS, &m, pmm);
+        int rc = caldera_vblk_init(&vb, bd.ops, bd.ctx, pmm);
         if (rc != VBLK_OK) { say("CALDERA ARM64:   block init failed\r\n"); ++failures; continue; }
         say("CALDERA ARM64:   capacity "); say_dec(vb.capacity); say(" sectors, ");
         say(vb.read_only ? "read-only" : "read-write"); say(vb.can_flush ? ", flush\r\n" : "\r\n");
@@ -178,11 +177,10 @@ int caldera_virtio_irq_test(caldera_pmm *pmm, caldera_virtio_irq_report *report)
     for (UINT64 i = 0; i < sizeof job; ++i) z[i] = 0;
     job.pmm = pmm;
     int found = 0;
-    for (UINT32 slot = 0; slot < VIRT_VIRTIO_SLOTS && !found; ++slot) {   /* the first read-write block device */
-        mmio_t m = { (volatile UINT8 *)(UINTN)(VIRT_VIRTIO_BASE + slot * VIRT_VIRTIO_STRIDE) };
-        UINT32 id = 0;
-        if (caldera_virtio_probe(&MMIO_OPS, &m, &id, 0) != 1 || id != VIRTIO_ID_BLOCK) continue;
-        job.mmio = m; job.slot = slot;
+    caldera_vbus_dev bd2;
+    for (unsigned nth = 0; !found && caldera_vbus_find(VIRTIO_ID_BLOCK, nth, &bd2); ++nth) {   /* the first read-write block device (the interrupt wiring below is the MMIO machine's: transport n is GIC interrupt 48 + n) */
+        if (bd2.pci) continue;
+        job.mmio.base = (volatile UINT8 *)(UINTN)(VIRT_VIRTIO_BASE + bd2.slot * VIRT_VIRTIO_STRIDE); job.slot = bd2.slot;
         if (caldera_vblk_init(&job.vb, &MMIO_OPS, &job.mmio, pmm) != VBLK_OK) continue;
         if (job.vb.read_only || caldera_disk_is_gpt(&job.vb, (UINT8 *)(UINTN)job.vb.dma + 512)) { caldera_vblk_shutdown(&job.vb); continue; }
         found = 1;

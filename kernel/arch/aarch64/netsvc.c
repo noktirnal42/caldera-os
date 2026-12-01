@@ -1,3 +1,4 @@
+#include "virtio_bus.h"
 #include "netsvc.h"
 #include "virtio_net.h"
 #include "timer.h"
@@ -60,11 +61,8 @@ int caldera_netsvc_start(caldera_pmm *pmm) {
     freq = caldera_counter_frequency();
     svc_pmm = pmm;
     int have = 0;
-    for (UINT32 slot = 0; slot < 32 && !have; ++slot) {
-        mmio.base = (volatile UINT8 *)(UINTN)(VIRT_VIRTIO_BASE + slot * VIRT_VIRTIO_STRIDE);
-        UINT32 id = 0;
-        if (caldera_virtio_probe(&VOPS, &mmio, &id, 0) == 1 && id == VIRTIO_ID_NET && caldera_vnet_init(&vn, &VOPS, &mmio, pmm) == VNET_OK) have = 1;
-    }
+    caldera_vbus_dev bd;
+    for (unsigned nth = 0; !have && caldera_vbus_find(VIRTIO_ID_NET, nth, &bd); ++nth) if (caldera_vnet_init(&vn, bd.ops, bd.ctx, pmm) == VNET_OK) have = 1;
     if (!have) return 0;
     caldera_net_init(&net, vn.mac, tx_cb, 0);
     caldera_net_tick(&net, now_ms());

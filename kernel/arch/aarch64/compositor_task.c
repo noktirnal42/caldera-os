@@ -3,6 +3,7 @@
 #include "xhci.h"
 #include "../../crypto/sha256.h"
 #include "task.h"
+#include "virtio_bus.h"
 #include "irq.h"
 #include "clock.h"
 #include "../../input_core.h"
@@ -14,15 +15,6 @@
 #include "../../fat.h"
 #include "../../gpt.h"
 
-#define VIRT_VIRTIO_BASE 0x0a000000ULL
-#define VIRT_VIRTIO_STRIDE 0x200ULL
-
-typedef struct { volatile UINT8 *base; } mmio_t;
-static UINT32 mmio_read(void *ctx, UINT32 off) { return *(volatile UINT32 *)(((mmio_t *)ctx)->base + off); }
-static void mmio_write(void *ctx, UINT32 off, UINT32 v) { *(volatile UINT32 *)(((mmio_t *)ctx)->base + off) = v; }
-static const caldera_virtio_ops VOPS = { mmio_read, mmio_write };
-
-static mmio_t mmios[INPUT_MAX_DEVICES];
 static caldera_vinput devs[4];
 static unsigned ndevs, nusb, usb_base;
 static input_t input;
@@ -69,10 +61,9 @@ static caldera_vblk sess_vb; static caldera_blockdev sess_disk, sess_part; stati
 static int sess_rd(void *c, UINT64 s, UINT32 n, void *b) { return caldera_vblk_read(c, s, n, b) == VBLK_OK ? 0 : -1; }
 static int sess_wr(void *c, UINT64 s, UINT32 n, const void *b) { return caldera_vblk_write(c, s, n, b) == VBLK_OK ? 0 : -1; }
 static int mount_session_volume(caldera_pmm *pmm) {
-    for (UINT32 slot = 0; slot < 32; ++slot) {
-        static mmio_t bm; bm.base = (volatile UINT8 *)(UINTN)(VIRT_VIRTIO_BASE + slot * VIRT_VIRTIO_STRIDE);
-        UINT32 id = 0; if (caldera_virtio_probe(&VOPS, &bm, &id, 0) != 1 || id != VIRTIO_ID_BLOCK) continue;
-        if (caldera_vblk_init(&sess_vb, &VOPS, &bm, pmm) != VBLK_OK) continue;
+    caldera_vbus_dev bbd;
+    for (unsigned nth = 0; caldera_vbus_find(VIRTIO_ID_BLOCK, nth, &bbd); ++nth) {
+        if (caldera_vblk_init(&sess_vb, bbd.ops, bbd.ctx, pmm) != VBLK_OK) continue;
         if (!caldera_disk_is_gpt(&sess_vb, (UINT8 *)(UINTN)sess_vb.dma + 512)) { caldera_vblk_shutdown(&sess_vb); continue; }
         sess_disk = (caldera_blockdev){ &sess_vb, sess_rd, sess_vb.read_only ? 0 : sess_wr, sess_vb.capacity };
         if (caldera_gpt_read(&sess_disk, &sess_gpt) == GPT_OK && sess_gpt.count >= 1 &&
@@ -187,11 +178,9 @@ int caldera_compositor_run(caldera_pmm *pmm, const CALDERA_HANDOFF *h, void (*lo
     if (!h->FrameBufferBase || (h->FrameBufferBase & 3) || h->Width < 480 || h->Height < 320 || h->PixelsPerScanLine < h->Width || h->PixelFormat > 1) return 0;
     UINT64 words = (UINT64)h->PixelsPerScanLine * h->Height;
     if (words > h->FrameBufferSize / 4) return 0;
-    for (UINT32 slot = 0; slot < 32 && ndevs < INPUT_MAX_DEVICES; ++slot) {
-        mmios[ndevs].base = (volatile UINT8 *)(UINTN)(VIRT_VIRTIO_BASE + slot * VIRT_VIRTIO_STRIDE);
-        UINT32 id = 0;
-        if (caldera_virtio_probe(&VOPS, &mmios[ndevs], &id, 0) != 1 || id != VIRTIO_ID_INPUT) continue;
-        if (caldera_vinput_init(&devs[ndevs], &VOPS, &mmios[ndevs], pmm) != VINPUT_OK) { log_line("an input device failed to start", ""); continue; }
+    caldera_vbus_dev ibd;
+    for (unsigned nth = 0; ndevs < INPUT_MAX_DEVICES && ndevs < 4 && caldera_vbus_find(VIRTIO_ID_INPUT, nth, &ibd); ++nth) {                 /* keyboards, tablets and mice on MMIO or PCI */
+        if (caldera_vinput_init(&devs[ndevs], ibd.ops, ibd.ctx, pmm) != VINPUT_OK) { log_line("an input device failed to start", ""); continue; }
         log_line("input device: ", devs[ndevs].name);
         ++ndevs;
     }

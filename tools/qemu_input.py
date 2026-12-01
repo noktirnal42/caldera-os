@@ -25,7 +25,9 @@ class Qemu:
             try:
                 obj, end = json.JSONDecoder().raw_decode(self.buf.decode()); self.buf = self.buf[len(self.buf.decode()[:end].encode()):].lstrip(); return obj
             except ValueError:
-                self.buf += self.s.recv(65536)
+                chunk = self.s.recv(65536)
+                if not chunk: raise ConnectionError("QEMU closed the QMP socket (it exited or crashed)")           # a dead QEMU must not make a test spin forever
+                self.buf += chunk
     def cmd(self, name, **args):
         self.s.sendall(json.dumps({"execute": name, **({"arguments": args} if args else {})}).encode() + b"\n")
         while True:

@@ -96,7 +96,7 @@ A general-purpose OS is the product of many layers that each took large teams ye
 4. **Device foundations:** device tree/ACPI, PCIe, GICv3, interrupt-driven virtio-net, USB (xHCI + HID + mass storage), virtio-gpu/sound/input.
 5. **Graphics stack:** a compositor, fonts and text rendering, an app toolkit, window management, the desktop shell.
 6. **Applications:** file manager, terminal, editor, settings; then the browser engine port; then media, office and mail.
-7. **Hardware targets:** VirtualBox/PCI transports, then real ARM64 hardware (the hardware choice decides drivers).
+7. **Hardware targets:** virtio over PCI is now the transport for every device and is tested on a QEMU machine without any virtio-mmio device (`tools/test-pci.sh`); still open for VirtualBox/real hardware: discovering the interrupt controller, UART and timer from ACPI/device tree instead of the `virt` machine's fixed addresses (only the PCI ECAM is discovered today), GICv3, interrupts (MSI), real storage/network/USB controller drivers, and then the hardware choice itself.
 8. **System services:** users and permissions, updates, package manager, installer, backup, power management, SMP.
 
 Progress against this file is updated in `MILESTONES.md` and `CHANGELOG.md` as work lands.

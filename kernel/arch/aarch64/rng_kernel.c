@@ -1,3 +1,4 @@
+#include "virtio_bus.h"
 #include "rng_kernel.h"
 #include "virtio_rng.h"
 #include "timer.h"
@@ -40,13 +41,11 @@ int caldera_rng_kernel_init(caldera_pmm *pmm, caldera_rng_report *report) {
     rep.jitter_samples = jitter(j, sizeof j);
     caldera_rng_add(&rng, j, rep.jitter_samples, CALDERA_RNG_WEAK);
     UINT64 freq = caldera_counter_frequency();
-    for (UINT32 slot = 0; slot < 32 && !rep.hardware; ++slot) {
-        mmio_t m = { (volatile UINT8 *)(UINTN)(VIRT_VIRTIO_BASE + slot * VIRT_VIRTIO_STRIDE) };
-        UINT32 id = 0;
-        if (caldera_virtio_probe(&VOPS, &m, &id, 0) != 1 || id != VIRTIO_ID_RNG) continue;
+    caldera_vbus_dev bd;
+    for (unsigned nth = 0; caldera_vbus_find(VIRTIO_ID_RNG, nth, &bd) && !rep.hardware; ++nth) {                  /* on whichever transport the machine has */
         rep.device_found = 1;
         caldera_vrng vr;
-        if (caldera_vrng_init(&vr, &VOPS, &m, pmm) != VRNG_OK) continue;
+        if (caldera_vrng_init(&vr, bd.ops, bd.ctx, pmm) != VRNG_OK) continue;
         UINT8 seed[SEED_BYTES];
         UINT32 have = 0;
         UINT64 t0 = caldera_counter_read(), limit = freq / 1000 * SEED_TIMEOUT_MS;
