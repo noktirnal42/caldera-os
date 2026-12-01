@@ -13,7 +13,7 @@ Everything below runs only on QEMU's ARM64 `virt` machine today. Nothing has run
 | Physical memory, page tables, W^X, heap | Done | identity map only; no higher-half kernel, no swap, no demand paging, no memory-mapped files |
 | Scheduler | Partial | preemptive round-robin, 8 tasks; no priorities, no SMP, no real-time classes |
 | Locking, sleep/block with timeout | Partial | IRQ-masking locks (single CPU); no sleeping mutex, no SMP spinlocks |
-| User mode (EL0), syscalls, capability IPC | Partial | 32 syscalls (process, files, directories, cwd, pipes, IPC, time, sleep, sockets), 16 descriptors and 8 IPC handles per process, 2 MiB address space |
+| User mode (EL0), syscalls, capability IPC | Partial | 45 syscalls (`kernel/abi.h`: process, files, directories, cwd, pipes, ptys, poll, IPC, clock, sockets v4/v6, window, shared memory), 16 descriptors and 8 IPC handles per process, 2 MiB address space |
 | Process model | Partial | static ELF64 executables loaded from the FAT disk; `spawn`/`wait`, argv, stdio inheritance, a process table, capability inheritance with no escalation, orphan reaping, fault containment. Still missing: fork, signals, user threads, shared memory, dynamic linking, environment variables, a larger address space (one 2 MiB window), job control |
 | Wall clock (RTC at boot, CLOCK syscall, TIME right) | Done (QEMU only) | PL031 RTC only; no time zones, no leap seconds |
 | Power management, suspend, SMP | Not started | |
@@ -32,7 +32,7 @@ Everything below runs only on QEMU's ARM64 `virt` machine today. Nothing has run
 | Area | Status | Notes |
 |---|---|---|
 | virtio-net, ARP, IPv4, ICMP, UDP, DHCP, DNS (A), TCP | Done | verified against QEMU's DHCP/DNS and the host's TCP/UDP; no fragmentation, no congestion control |
-| HTTP/1.1 client (plain HTTP) | Done | kernel parser plus a user program `fetch` (GET, chunked, -o file);  Content-Length, chunked, read-until-close; no redirects, compression, keep-alive or TLS; verified against a real Python server |
+| HTTP/1.1 client (plain HTTP) | Done | kernel parser plus a user program `fetch` (GET, chunked, -o file);  Content-Length, chunked, read-until-close; redirects and HTTPS are handled (rows below); no compression or keep-alive; verified against a real Python server |
 | Window manager core (stacking, focus, move/resize state machine) | Partial | `kernel/gfx/wm.c`, host-tested; the compositor, virtio-gpu/virtio-input and a toolkit are still missing |
 | A/B kernel slots with trial boots and rollback (loader + host tools) | Partial (QEMU only) | `docs/UPDATES.md`; staging from inside the guest needs ESP access (PCI) |
 | Update key rotation and revocation | Done (QEMU only) | `docs/UPDATES.md`; no root-of-roots or threshold signing |
@@ -61,9 +61,9 @@ Everything below runs only on QEMU's ARM64 `virt` machine today. Nothing has run
 | Area | Status | Notes |
 |---|---|---|
 | 2D drawing library and a static desktop preview | Partial | `kernel/gfx/` (clipped fills, blends, rings, text in an original 5x7 font) drawing the Caldera scene on the UEFI framebuffer; composed after the moodboard in `docs/design/caldera-moodboard.png` (the design target): geothermal wallpaper, top bar, Vault/Field/Climate sample windows, command dock; verified by a host test (fuzzed with canaries) and a real QEMU screendump (`tools/screenshot-arm64.sh`). It is a picture: no window system, no compositor, no input devices, no GPU |
-| Compositor, window manager, input handling, user-space windows | Partial (QEMU only) | `kernel/gfx/compositor.c` + `wm.c` + `kernel/input_core.c` + virtio-input (keyboard, tablet, mouse), verified by injected input in QEMU (`tools/test-input.sh`); missing: user-space windows/clients, a toolkit, USB HID, key layouts (key repeat done: 400 ms/50 ms), gestures, GPU, vsync (`docs/INPUT.md`) |
+| Compositor, window manager, input handling, user-space windows | Partial (QEMU only) | `kernel/gfx/compositor.c` + `wm.c` + `kernel/input_core.c` + virtio-input (keyboard, tablet, mouse), verified by injected input in QEMU (`tools/test-input.sh`); user-space windows (`WINDOW` syscall, shared-memory pictures, `kernel/gfx/winsrv.c`), USB HID (`xhci.c`, `usb_hid.c`), US layout and key repeat are done; missing: other key layouts, gestures, GPU, vsync, and the compositor is still in the kernel (`docs/INPUT.md`) |
 | Fonts, text shaping and rendering, internationalisation, input methods | Not started | |
-| Toolkit / app framework (and the planned Swift SDK) | Not started | |
+| Toolkit / app framework (and the planned Swift SDK) | Partial | `user/gui.c` widget toolkit (labels, buttons, check boxes, sliders, text, Tab focus) and `user/gdemo.c`; no layout engine, lists, menus or Swift SDK (`docs/APP_GAP_ANALYSIS.md`) |
 | Notifications, settings, lock screen, accessibility (screen reader, magnifier) | Not started | |
 | Installer, first-run setup, package manager, app store | Not started | |
 | Updates | Partial | `update check/apply/status/rollback/auto`: signed-manifest design (`docs/UPDATES.md`), SHA-256 verification, staged apply with journal and rollback, manual and automatic modes over plain HTTP; signed manifests (Ed25519) required when `/ETC/UPDATE.KEY` is installed; **no HTTPS/GitHub direct pull (no TLS), no key rotation, user-space files only (no kernel/boot-loader updates)** |

@@ -6,7 +6,7 @@ The primary architecture is now AArch64 UEFI; x86_64 is retained as a secondary 
 
 ## Boot and execution model
 
-1. UEFI firmware loads Caldera's owned x86_64 EFI loader.
+1. UEFI firmware loads Caldera's owned AArch64 EFI loader (`bootloader/main.c`).
 2. The loader discovers memory, framebuffer, ACPI, and boot-volume metadata through UEFI protocols.
 3. The loader validates and places the Caldera kernel and initial service bundle.
 4. The loader exits boot services and transfers control to the kernel entry point.
@@ -16,15 +16,12 @@ The primary architecture is now AArch64 UEFI; x86_64 is retained as a secondary 
 ## Layer boundaries
 
 - `bootloader/` — UEFI entry, loader protocols, kernel image loading, framebuffer handoff.
-- `kernel/` — freestanding x86_64 kernel bring-up and architecture code.
-- `services/` — native process, storage, input, display, and session services.
-- `shell/` — Strata shell and compositor.
-- `apps/` — Vault, Field, Climate, installer, and recovery applications.
-- `apps/agents/` — bundled Codex, Claude, and OpenCode clients or permitted Caldera ports.
-- `sdk/` — Caldera ABI, windowing, graphics, storage, input, and build tooling.
+- `kernel/` — freestanding kernel: `arch/aarch64` (primary), `arch/x86_64` (bring-up only), `gfx/` (compositor, window manager, window server), network, TLS, time and filesystem code.
+- `user/` — EL0 programs: shell, utilities, `init`, the widget toolkit (`gui.c`) and demo apps. The planned `services/`, `shell/`, `apps/` and `sdk/` directories below do **not** exist yet; their parts are in `kernel/` or `user/` today (`docs/APP_GAP_ANALYSIS.md`).
+- Planned, not present: `services/` (native process, storage, input, display and session services), `shell/` (Strata shell), `apps/` (Vault, Field, Climate, installer, recovery; `apps/agents/` for agent clients), `sdk/` (ABI, windowing, graphics, storage, input, build tooling).
 - `assets/` — source artwork, exports, procedural wallpaper source, and metadata.
 - `tools/` — reproducible macOS build and VM packaging scripts.
-- `agent/` — native agent-control service and MCP-compatible host bridge.
+- Planned, not present: `agent/` — native agent-control service and MCP-compatible host bridge.
 
 ## Agent control plane
 

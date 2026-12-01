@@ -82,7 +82,7 @@ Cross-cutting decisions that gate hardware work are in section 7 (hardware targe
 
 ## 0. Method, evidence, and where the repo disagrees with itself
 
-Read for this analysis: `docs/ROADMAP.md`, `HANDOFF.md`, `CHANGELOG.md`, `docs/ARCHITECTURE.md`, `docs/APP_BUNDLE.md`, `docs/UPDATES.md`, `docs/INPUT.md`, `CALDERA_DESIGN_SYSTEM.md`, `docs/SWIFT_SUPPORT.md`, `docs/AGENT_CONTROL.md`, `docs/IDENTITY.md`, `docs/TETHER.md`, `docs/RELEASES.md`, `kernel/abi.h`, the `user/` and `kernel/gfx/` sources, the build scripts and the list of tests. Where a document and the code disagree, the code (mainly `kernel/abi.h`) wins. Disagreements found, which later readers should fix first (roadmap phase 0):
+Read for this analysis: `docs/ROADMAP.md`, `HANDOFF.md`, `CHANGELOG.md`, `docs/ARCHITECTURE.md`, `docs/APP_BUNDLE.md`, `docs/UPDATES.md`, `docs/INPUT.md`, `CALDERA_DESIGN_SYSTEM.md`, `docs/SWIFT_SUPPORT.md`, `docs/AGENT_CONTROL.md`, `docs/IDENTITY.md`, `docs/TETHER.md`, `docs/RELEASES.md`, `kernel/abi.h`, the `user/` and `kernel/gfx/` sources, the build scripts and the list of tests. Where a document and the code disagree, the code (mainly `kernel/abi.h`) wins. Disagreements found, which were corrected in the commit that follows this analysis (the table records what they said):
 
 | Document | Says | Code shows |
 |---|---|---|

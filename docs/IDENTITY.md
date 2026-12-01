@@ -13,10 +13,10 @@ Caldera is **not Linux-based** and will not become a Linux distribution. This fi
 |---|---|---|
 | Kernel, scheduler, memory, IPC | written from scratch (`kernel/`) | working on QEMU ARM64 |
 | Capability model | per-process rights (`CALDERA_CAP_*`), IPC handles | partial |
-| Executable and package formats | flat/ELF programs today; `.cpk` signed package archive planned (`docs/UPDATES.md`) | partial / design |
+| Executable and package formats | flat/ELF programs today; signed package archive planned; the name is unsettled (`.capp` in `docs/SWIFT_SUPPORT.md`, `.cpk` earlier; `docs/APP_GAP_ANALYSIS.md` section 5.4 proposes a split) | partial / design |
 | Remote login and file transfer | **Tether** (`docs/TETHER.md`) — not SSH-compatible | crypto primitives started; protocol designed |
 | Updates | **Caldera Update** (`docs/UPDATES.md`) — signed manifests, staged apply, rollback | client in progress |
-| Desktop | compositor and shell with the Strata/Vault/Field/Climate language | not started |
+| Desktop | compositor and shell with the Strata/Vault/Field/Climate language | partial: software compositor, window manager core, user-space windows and a small toolkit exist; no shell, dock or apps in the Strata language |
 | Application SDK | Swift-based (`docs/SWIFT_SUPPORT.md`) | planned |
 | Developer experience | GitHub-hosted issues, wiki, Pages site (`docs/GITHUB.md`) | prepared, not yet published |
 

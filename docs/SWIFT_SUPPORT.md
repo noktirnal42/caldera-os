@@ -6,7 +6,7 @@ Swift is a viable long-term Caldera application language, but it should remain o
 
 ## Language boundary
 
-- Bootloader: C and x86_64 assembly.
+- Bootloader: C (AArch64 UEFI; an x86_64 port is retained but secondary).
 - Kernel bring-up: C and assembly currently; Rust remains a possible later service/kernel migration.
 - Native services: Rust or C.
 - Stable application ABI: versioned C-compatible ABI with fixed-width types, opaque handles, explicit ownership, and capabilities.
@@ -15,7 +15,7 @@ Swift is a viable long-term Caldera application language, but it should remain o
 
 ## Staged plan
 
-1. **Toolchain spike** — pin a Swift toolchain and custom `x86_64-unknown-none` Caldera target; compile a minimal program against a C-provided logging function.
+1. **Toolchain spike** — pin a Swift toolchain and custom `aarch64-unknown-none` Caldera target (the primary architecture; x86_64 is secondary); compile a minimal program against a C-provided logging function.
 2. **Caldera runtime** — add process entry, allocation, traps, thread-local storage, synchronization, and basic time/environment shims.
 3. **Standard-library subset** — begin with `String`, `Array`, `Optional`, collections, numeric types, Unicode, errors, and selected algorithms; avoid promising full Foundation or Swift Concurrency initially.
 4. **C SDK imports** — expose filesystem, windowing, input, graphics, clipboard, notifications, secure storage, capabilities, and diagnostics through `libcaldera`.
@@ -25,7 +25,7 @@ Swift is a viable long-term Caldera application language, but it should remain o
 
 ## Current limitation
 
-The current Caldera codebase has no user process model, syscall ABI, IPC, compositor, or SDK yet. A compiler accepting a target triple would not by itself prove that Swift can link or run on Caldera. Embedded Swift is promising for the eventual freestanding toolchain, but its official documentation still describes it as experimental.
+The current Caldera codebase has a user process model, a 45-call syscall ABI (`kernel/abi.h`), capability IPC, a compositor with a user-space window protocol and a small C toolkit (`user/gui.c`), but no SDK, no floating point or heap at EL0, no threads or thread-local storage, and no app bundle format; see `docs/APP_GAP_ANALYSIS.md` section 5 for what Swift needs first. A compiler accepting a target triple would not by itself prove that Swift can link or run on Caldera. Embedded Swift is promising for the eventual freestanding toolchain, but its official documentation still describes it as experimental.
 
 ## Keep out of the kernel
 
